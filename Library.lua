@@ -183,6 +183,9 @@ local Library = {
     DevicePlatform = nil,
     IsMobile = false,
 
+    --// Minimize island \\--
+    IslandEnabled = true,
+
     --// Obsidian Windows \\--
     ScreenGui = nil,
     Floats = nil,
@@ -20439,6 +20442,11 @@ function Library:CreateWindow(WindowInfo)
         end
 
         local function ShowIsland()
+            --// The island can be turned off in the interface settings; the window then just hides
+            if Library.IslandEnabled == false then
+                return
+            end
+
             IslandTitle.Text = WindowInfo.Title or ""
             Island.Size = SeedSize
             Island.BackgroundTransparency = 1
@@ -20521,6 +20529,33 @@ function Library:CreateWindow(WindowInfo)
 
         function Library:Restore()
             Window:Restore()
+        end
+
+        --// Turning the island off while it is up folds it away; turning it back on
+        --// brings it up straight away if the window is still minimized
+        function Window:SetIslandEnabled(Enabled: boolean)
+            local Value = Enabled ~= false
+            if Library.IslandEnabled == Value then
+                return
+            end
+
+            Library.IslandEnabled = Value
+
+            if not Minimized then
+                return
+            end
+
+            if Value then
+                ShowIsland()
+            else
+                Hovering = false
+                HideIsland()
+                Island.Visible = false
+            end
+        end
+
+        function Library:SetIslandEnabled(Enabled: boolean)
+            Window:SetIslandEnabled(Enabled)
         end
 
         Island.MouseEnter:Connect(function()

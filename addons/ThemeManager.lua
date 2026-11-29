@@ -828,6 +828,7 @@ local InterfaceIndexes = {
     "ThemeManager_DimAmount",
     "ShowToggleButton",
     "ToggleButtonMode",
+    "ThemeManager_DisplayIsland",
 }
 
 function ThemeManager:SaveInterface(): (boolean, string?)
@@ -1032,6 +1033,18 @@ function ThemeManager:CreateThemeManager(Themesbox: any, Interfacebox: any?)
         Callback = RefreshToggleButton,
     })
     RefreshToggleButton()
+
+    --// The island is the pill the window folds into when it is minimized
+    Interface:AddCheckbox("ThemeManager_DisplayIsland", {
+        Text = "Display Island",
+        Tooltip = "Shows a small pill at the top of the screen while the menu is minimized. Click it to reopen the menu.",
+        Default = true,
+        Callback = function(Value)
+            Library:SetIslandEnabled(Value)
+            SaveInterface()
+        end,
+    })
+    Library:SetIslandEnabled(Library.Toggles.ThemeManager_DisplayIsland.Value)
 
     Interface:AddDivider()
 
