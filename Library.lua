@@ -4206,6 +4206,419 @@ function Library:AddDraggableImageButton(...)
     return DraggableImageButton
 end
 
+--// Status Card \\--
+--// A free-floating card made for showing live status rows (indicator dot,
+--// name, value). Anchors itself to the main window by default so you can
+--// keep it on any side (Left/Right/Above/Below/corners/Center) or let the
+--// user drag it anywhere.
+Library.StatusCards = {}
+
+local StatusCardPositions = {
+    Left = true, Right = true, Above = true, Below = true,
+    TopLeft = true, TopRight = true, BottomLeft = true, BottomRight = true,
+    Center = true, Free = true,
+}
+
+function Library:CreateStatusCard(Info)
+    Info = Info or {}
+
+    local Card: any = {
+        Connections = {},
+        Destroyed = false,
+        Rows = {},
+        RowOrder = {},
+        Suppress = false,
+        Type = "StatusCard",
+
+        Title = Info.Title or "Status",
+        Subtitle = Info.Subtitle,
+        Position = StatusCardPositions[Info.Position] and Info.Position or "Right",
+        Offset = tonumber(Info.Offset) or 10,
+        Width = tonumber(Info.Width) or 220,
+        Visible = if typeof(Info.Visible) == "boolean" then Info.Visible else true,
+        Draggable = if typeof(Info.Draggable) == "boolean" then Info.Draggable else true,
+        AutoAnchor = if typeof(Info.AutoAnchor) == "boolean" then Info.AutoAnchor else true,
+    }
+
+    local Holder = New("Frame", {
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundColor3 = "BackgroundColor",
+        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.fromOffset(Card.Width, 0),
+        Visible = Card.Visible,
+        ZIndex = 1,
+        Parent = Floats,
+    })
+    table.insert(Library.Corners, New("UICorner", {
+        CornerRadius = UDim.new(0, Library.CornerRadius),
+        Parent = Holder,
+    }))
+    table.insert(Library.Scales, New("UIScale", { Parent = Holder }))
+    Library:AddOutline(Holder)
+
+    local AccentBar = New("Frame", {
+        BackgroundColor3 = "AccentColor",
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, 2),
+        ZIndex = 3,
+        Parent = Holder,
+    })
+
+    local Header = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 36),
+        Parent = Holder,
+    })
+    New("UIPadding", {
+        PaddingLeft = UDim.new(0, 12),
+        PaddingRight = UDim.new(0, 12),
+        PaddingTop = UDim.new(0, 2),
+        Parent = Header,
+    })
+
+    local TitleLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 18),
+        Position = UDim2.fromOffset(0, 4),
+        Text = Card.Title,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = Header,
+    })
+
+    local SubtitleLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.fromOffset(0, 20),
+        Text = Card.Subtitle or "",
+        TextColor3 = "MutedFontColor",
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Visible = Card.Subtitle ~= nil and Card.Subtitle ~= "",
+        Parent = Header,
+    })
+
+    local Divider = Library:MakeLine(Holder, {
+        Position = UDim2.fromOffset(0, 36),
+        Size = UDim2.new(1, 0, 0, 1),
+    })
+
+    local Container = New("Frame", {
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 37),
+        Size = UDim2.new(1, 0, 0, 0),
+        Parent = Holder,
+    })
+    New("UIListLayout", {
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = Container,
+    })
+    New("UIPadding", {
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 12),
+        PaddingRight = UDim.new(0, 12),
+        Parent = Container,
+    })
+
+    local EmptyLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 16),
+        Text = "No status",
+        TextColor3 = "MutedFontColor",
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = -1,
+        Parent = Container,
+    })
+
+    local function UpdateEmpty()
+        EmptyLabel.Visible = #Card.RowOrder == 0
+    end
+
+    local function ResolveColor(Color)
+        if typeof(Color) == "Color3" then return Color end
+        if typeof(Color) == "string" then
+            local Named = {
+                green = Color3.fromRGB(85, 200, 120),
+                ok = Color3.fromRGB(85, 200, 120),
+                good = Color3.fromRGB(85, 200, 120),
+                red = Color3.fromRGB(220, 80, 80),
+                bad = Color3.fromRGB(220, 80, 80),
+                error = Color3.fromRGB(220, 80, 80),
+                yellow = Color3.fromRGB(230, 190, 85),
+                warn = Color3.fromRGB(230, 190, 85),
+                warning = Color3.fromRGB(230, 190, 85),
+                blue = Color3.fromRGB(95, 160, 235),
+                info = Color3.fromRGB(95, 160, 235),
+                gray = Color3.fromRGB(140, 140, 150),
+                idle = Color3.fromRGB(140, 140, 150),
+                off = Color3.fromRGB(140, 140, 150),
+            }
+            local Hit = Named[string.lower(Color)]
+            if Hit then return Hit end
+        end
+        return nil
+    end
+
+    function Card:AddStatus(Name: string, RowInfo)
+        if Card.Destroyed then return nil end
+        RowInfo = RowInfo or {}
+
+        if Card.Rows[Name] then
+            Card:SetStatus(Name, RowInfo)
+            return Card.Rows[Name]
+        end
+
+        local Row = { Name = Name }
+
+        local Frame = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 16),
+            LayoutOrder = #Card.RowOrder + 1,
+            Parent = Container,
+        })
+
+        local DotHolder = New("Frame", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(8, 8),
+            Parent = Frame,
+        })
+        local Dot = New("Frame", {
+            BackgroundColor3 = ResolveColor(RowInfo.Color) or Library.Scheme.AccentColor,
+            Size = UDim2.fromScale(1, 1),
+            Parent = DotHolder,
+        })
+        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Dot })
+
+        local Key = New("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(16, 0),
+            Size = UDim2.new(0.5, -16, 1, 0),
+            Text = Name,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = Frame,
+        })
+        local Value = New("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromScale(0.5, 0),
+            Size = UDim2.new(0.5, 0, 1, 0),
+            Text = tostring(RowInfo.Text or ""),
+            TextColor3 = "MutedFontColor",
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Parent = Frame,
+        })
+
+        Row.Frame = Frame
+        Row.Dot = Dot
+        Row.KeyLabel = Key
+        Row.ValueLabel = Value
+
+        Card.Rows[Name] = Row
+        table.insert(Card.RowOrder, Name)
+        UpdateEmpty()
+        return Row
+    end
+
+    function Card:SetStatus(Name: string, RowInfo)
+        local Row = Card.Rows[Name]
+        if not Row then
+            return Card:AddStatus(Name, RowInfo)
+        end
+        RowInfo = RowInfo or {}
+
+        if RowInfo.Text ~= nil then
+            Row.ValueLabel.Text = tostring(RowInfo.Text)
+        end
+        if RowInfo.Color ~= nil then
+            local Solved = ResolveColor(RowInfo.Color)
+            if Solved then
+                local Props = Library.Registry[Row.Dot]
+                if Props then Props.BackgroundColor3 = nil end
+                Row.Dot.BackgroundColor3 = Solved
+            end
+        end
+        return Row
+    end
+
+    function Card:RemoveStatus(Name: string)
+        local Row = Card.Rows[Name]
+        if not Row then return end
+
+        Row.Frame:Destroy()
+        Card.Rows[Name] = nil
+
+        local Idx = table.find(Card.RowOrder, Name)
+        if Idx then table.remove(Card.RowOrder, Idx) end
+        UpdateEmpty()
+    end
+
+    function Card:Pulse(Name: string)
+        local Row = Card.Rows[Name]
+        local Dot = Row and Row.Dot or AccentBar
+        if not Dot then return end
+
+        local Original = Dot.BackgroundColor3
+        Dot.BackgroundColor3 = Library.Scheme.AccentColor
+        task.delay(0.25, function()
+            if not Card.Destroyed and Dot and Dot.Parent then
+                Dot.BackgroundColor3 = Original
+            end
+        end)
+    end
+
+    function Card:SetTitle(Text: string)
+        Card.Title = Text or ""
+        TitleLabel.Text = Card.Title
+    end
+
+    function Card:SetSubtitle(Text: string?)
+        Card.Subtitle = Text
+        SubtitleLabel.Text = Text or ""
+        local Has = Text ~= nil and Text ~= ""
+        SubtitleLabel.Visible = Has
+        Header.Size = UDim2.new(1, 0, 0, Has and 36 or 28)
+        Divider.Position = UDim2.fromOffset(0, Has and 36 or 28)
+        Container.Position = UDim2.fromOffset(0, (Has and 36 or 28) + 1)
+    end
+
+    function Card:SetVisible(Visible: boolean)
+        Card.Visible = Visible
+        Holder.Visible = Visible
+    end
+
+    local function ApplyAnchor()
+        if not Card.AutoAnchor or Card.Position == "Free" then return end
+        local MainFrame = Library.Window and Library.Window.MainFrame
+        if not MainFrame then return end
+
+        local MainPos = MainFrame.AbsolutePosition
+        local MainSize = MainFrame.AbsoluteSize
+        local MySize = Holder.AbsoluteSize
+        local Gap = Card.Offset
+
+        local X, Y = MainPos.X, MainPos.Y
+        local P = Card.Position
+
+        if P == "Left" then
+            X = MainPos.X - MySize.X - Gap
+            Y = MainPos.Y + (MainSize.Y - MySize.Y) / 2
+        elseif P == "Right" then
+            X = MainPos.X + MainSize.X + Gap
+            Y = MainPos.Y + (MainSize.Y - MySize.Y) / 2
+        elseif P == "Above" then
+            X = MainPos.X + (MainSize.X - MySize.X) / 2
+            Y = MainPos.Y - MySize.Y - Gap
+        elseif P == "Below" then
+            X = MainPos.X + (MainSize.X - MySize.X) / 2
+            Y = MainPos.Y + MainSize.Y + Gap
+        elseif P == "TopLeft" then
+            X = MainPos.X - MySize.X - Gap
+            Y = MainPos.Y
+        elseif P == "TopRight" then
+            X = MainPos.X + MainSize.X + Gap
+            Y = MainPos.Y
+        elseif P == "BottomLeft" then
+            X = MainPos.X - MySize.X - Gap
+            Y = MainPos.Y + MainSize.Y - MySize.Y
+        elseif P == "BottomRight" then
+            X = MainPos.X + MainSize.X + Gap
+            Y = MainPos.Y + MainSize.Y - MySize.Y
+        elseif P == "Center" then
+            X = MainPos.X + (MainSize.X - MySize.X) / 2
+            Y = MainPos.Y + (MainSize.Y - MySize.Y) / 2
+        end
+
+        Holder.Position = UDim2.fromOffset(math.floor(X), math.floor(Y))
+    end
+
+    function Card:SetPosition(Side: string)
+        if not StatusCardPositions[Side] then
+            warn("StatusCard: unknown position '" .. tostring(Side) .. "'")
+            return
+        end
+        Card.Position = Side
+        Card.AutoAnchor = Side ~= "Free"
+        ApplyAnchor()
+    end
+
+    function Card:SetOffset(Pixels: number)
+        Card.Offset = tonumber(Pixels) or Card.Offset
+        ApplyAnchor()
+    end
+
+    function Card:SetWidth(Pixels: number)
+        Card.Width = tonumber(Pixels) or Card.Width
+        Holder.Size = UDim2.fromOffset(Card.Width, 0)
+    end
+
+    if Card.Draggable then
+        Library:MakeDraggable(Holder, Header, true)
+        Holder:GetPropertyChangedSignal("Position"):Connect(function()
+            if Card.Suppress then return end
+            --// Any user drag switches the card to free mode so auto-anchor
+            --// stops fighting the drag.
+            if Card.AutoAnchor then
+                Card.AutoAnchor = false
+                Card.Position = "Free"
+            end
+        end)
+    end
+
+    local function ReAnchor()
+        if Card.Destroyed or not Card.AutoAnchor then return end
+        Card.Suppress = true
+        ApplyAnchor()
+        Card.Suppress = false
+    end
+
+    local MainFrame = Library.Window and Library.Window.MainFrame
+    if MainFrame then
+        table.insert(Card.Connections, MainFrame:GetPropertyChangedSignal("AbsolutePosition"):Connect(ReAnchor))
+        table.insert(Card.Connections, MainFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(ReAnchor))
+    end
+    table.insert(Card.Connections, Holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(ReAnchor))
+
+    Card:SetSubtitle(Card.Subtitle)
+
+    if typeof(Info.Statuses) == "table" then
+        for _, Entry in Info.Statuses do
+            if typeof(Entry) == "table" and Entry.Name then
+                Card:AddStatus(Entry.Name, Entry)
+            end
+        end
+    end
+
+    task.defer(ReAnchor)
+
+    function Card:Destroy()
+        if Card.Destroyed then return end
+        Card.Destroyed = true
+
+        for _, Connection in Card.Connections do
+            Connection:Disconnect()
+        end
+        table.clear(Card.Connections)
+
+        Holder:Destroy()
+
+        local Idx = table.find(Library.StatusCards, Card)
+        if Idx then table.remove(Library.StatusCards, Idx) end
+    end
+
+    Card.Holder = Holder
+    Card.Container = Container
+    table.insert(Library.StatusCards, Card)
+
+    return Card
+end
+
 --// Watermark - Deprecated \\--
 do
     local WatermarkLabel = Library:AddDraggableLabel("")
