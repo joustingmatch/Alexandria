@@ -296,6 +296,104 @@ export type PriorityListInfo = {
     Visible: boolean?,
 }
 
+export type CalloutVariant = "Info" | "Success" | "Warning" | "Error" | string
+
+export type CalloutInfo = {
+    Text: string?,
+    Title: string?,
+    Type: CalloutVariant?,
+    Variant: CalloutVariant?,
+    Color: Color3?,
+    Icon: (string | boolean)?,
+    RichText: boolean?,
+    Visible: boolean?,
+}
+
+export type SectionInfo = {
+    Text: string?,
+    Name: string?,
+    Icon: string?,
+    Hint: string?,
+    Expanded: boolean?,
+    Collapsed: boolean?,
+    Indent: number?,
+    Visible: boolean?,
+    Callback: ((Expanded: boolean) -> ())?,
+}
+
+export type TableColumn = string | {
+    Name: string?,
+    Key: any?,
+    Width: number?,
+    Weight: number?,
+    Align: ("Left" | "Center" | "Right")?,
+    Format: ((Value: any, Row: any) -> any)?,
+    Color: (Color3 | (Value: any, Row: any) -> Color3?)?,
+}
+
+export type TableAction = {
+    Text: string?,
+    Icon: string?,
+    Width: number?,
+    Risky: boolean?,
+    Tooltip: string?,
+    Callback: (Row: any, Index: number) -> (),
+}
+
+export type TableInfo = {
+    Text: string?,
+    Description: string?,
+    Columns: { TableColumn },
+    Rows: { any }?,
+    MaxRows: number?,
+    MaxEntries: number?,
+    RowHeight: number?,
+    Placeholder: string?,
+    EmptyText: string?,
+    AutoScroll: boolean?,
+    Striped: boolean?,
+    ShowHeader: boolean?,
+    OnRowClick: ((Row: any, Index: number) -> ())?,
+    Action: TableAction?,
+    Tooltip: string?,
+    DisabledTooltip: string?,
+    Disabled: boolean?,
+    Visible: boolean?,
+}
+
+export type RuleItem = {
+    Title: string?,
+    Summary: string?,
+    Enabled: boolean?,
+    [any]: any,
+}
+
+export type RuleListInfo = {
+    Text: string?,
+    Description: string?,
+    Items: { RuleItem | string }?,
+    Rules: { RuleItem | string }?,
+    MaxRows: number?,
+    Placeholder: string?,
+    EmptyText: string?,
+    Toggleable: boolean?,
+    Reorderable: boolean?,
+    Draggable: boolean?,
+    Deletable: boolean?,
+    ConfirmDelete: boolean?,
+    FormatTitle: ((Item: RuleItem) -> string)?,
+    FormatSummary: ((Item: RuleItem) -> string)?,
+    OnEdit: ((Item: RuleItem, Index: number) -> ())?,
+    OnDelete: ((Item: RuleItem, Index: number) -> ())?,
+    OnToggle: ((Item: RuleItem, Index: number, Enabled: boolean) -> ())?,
+    Callback: (({ RuleItem }) -> ())?,
+    Changed: (({ RuleItem }) -> ())?,
+    Tooltip: string?,
+    DisabledTooltip: string?,
+    Disabled: boolean?,
+    Visible: boolean?,
+}
+
 export type ViewportInfo = {
     Object: (BasePart | Model)?,
     Camera: Camera?,
@@ -900,6 +998,162 @@ export type PriorityList = {
     Destroy: (self: PriorityList) -> (),
 }
 
+export type Callout = {
+    Type: "Callout",
+    Text: string,
+    Title: string?,
+    Variant: string,
+    Color: Color3?,
+    Visible: boolean,
+    Destroyed: boolean,
+    Connections: { RBXScriptConnection },
+    Holder: Frame,
+    Parent: BaseGroupbox,
+
+    Display: (self: Callout) -> (),
+    Set: (self: Callout, Variant: CalloutVariant?, Text: string?, Title: string?) -> (),
+    SetText: (self: Callout, Text: string?) -> (),
+    SetTitle: (self: Callout, Title: string?) -> (),
+    SetVariant: (self: Callout, Variant: CalloutVariant) -> (),
+    SetType: (self: Callout, Variant: CalloutVariant) -> (),
+    SetColor: (self: Callout, Color: Color3?) -> (),
+    SetIcon: (self: Callout, Icon: (string | boolean)?) -> (),
+    SetVisible: (self: Callout, Visible: boolean) -> (),
+    Destroy: (self: Callout) -> (),
+}
+
+export type Section = BaseGroupbox & {
+    Type: "Section",
+    Text: string,
+    Hint: string?,
+    Expanded: boolean,
+    Visible: boolean,
+    Destroyed: boolean,
+    Connections: { RBXScriptConnection },
+    Holder: Frame,
+    Container: Frame,
+    Elements: { [number]: Element },
+    DependencyBoxes: { [number]: any },
+    Callback: ((Expanded: boolean) -> ())?,
+
+    Resize: (self: Section) -> (),
+    Toggle: (self: Section) -> (),
+    IsExpanded: (self: Section) -> boolean,
+    SetExpanded: (self: Section, Expanded: boolean, SkipCallback: boolean?) -> (),
+    SetCollapsed: (self: Section, Collapsed: boolean, SkipCallback: boolean?) -> (),
+    OnToggled: (self: Section, Func: (Expanded: boolean) -> ()) -> Section,
+    SetText: (self: Section, Text: string) -> (),
+    SetTitle: (self: Section, Text: string) -> (),
+    SetHint: (self: Section, Hint: string?) -> (),
+    SetVisible: (self: Section, Visible: boolean) -> (),
+    Destroy: (self: Section) -> (),
+}
+
+export type DataTable = {
+    Type: "Table",
+    Text: string?,
+    Description: string?,
+    Columns: { any },
+    Rows: { any },
+    MaxRows: number,
+    MaxEntries: number?,
+    Placeholder: string,
+    AutoScroll: boolean,
+    Striped: boolean,
+    ShowHeader: boolean,
+    OnRowClick: ((Row: any, Index: number) -> ())?,
+    Action: TableAction?,
+    Tooltip: string?,
+    DisabledTooltip: string?,
+    TooltipTable: Tooltip?,
+    Disabled: boolean,
+    Visible: boolean,
+    Destroyed: boolean,
+    Connections: { RBXScriptConnection },
+    Holder: Frame,
+
+    SetColumns: (self: DataTable, Columns: { TableColumn }) -> (),
+    SetRows: (self: DataTable, Rows: { any }) -> (),
+    SetValue: (self: DataTable, Rows: { any }) -> (),
+    SetValues: (self: DataTable, Rows: { any }) -> (),
+    Refresh: (self: DataTable, Rows: { any }) -> (),
+    AddRow: (self: DataTable, Row: any, AtTop: boolean?) -> (),
+    Push: (self: DataTable, Row: any, AtTop: boolean?) -> (),
+    RemoveRow: (self: DataTable, Index: number) -> any,
+    UpdateRow: (self: DataTable, Index: number, Row: any?) -> (),
+    FindRow: (self: DataTable, Predicate: (Row: any, Index: number) -> boolean) -> (any, number?),
+    GetRow: (self: DataTable, Index: number) -> any,
+    GetRows: (self: DataTable) -> { any },
+    Get: (self: DataTable) -> { any },
+    Clear: (self: DataTable) -> (),
+    ScrollToBottom: (self: DataTable) -> (),
+    ScrollToTop: (self: DataTable) -> (),
+    SetPlaceholder: (self: DataTable, Text: string) -> (),
+    SetText: (self: DataTable, Text: string?) -> (),
+    SetDescription: (self: DataTable, Description: string?) -> (),
+    SetDisabled: (self: DataTable, Disabled: boolean) -> (),
+    SetVisible: (self: DataTable, Visible: boolean) -> (),
+    SetTooltip: (self: DataTable, Tooltip: string?, DisabledTooltip: string?) -> (),
+    Destroy: (self: DataTable) -> (),
+}
+
+export type RuleList = {
+    Type: "RuleList",
+    Text: string?,
+    Description: string?,
+    Value: { RuleItem },
+    Default: { RuleItem },
+    MaxRows: number,
+    Placeholder: string,
+    Toggleable: boolean,
+    Reorderable: boolean,
+    Draggable: boolean,
+    Deletable: boolean,
+    ConfirmDelete: boolean,
+    Tooltip: string?,
+    DisabledTooltip: string?,
+    TooltipTable: Tooltip?,
+    Callback: (Items: { RuleItem }) -> (),
+    Changed: (Items: { RuleItem }) -> (),
+    OnEdit: ((Item: RuleItem, Index: number) -> ())?,
+    OnDelete: ((Item: RuleItem, Index: number) -> ())?,
+    OnToggle: ((Item: RuleItem, Index: number, Enabled: boolean) -> ())?,
+    Dragging: boolean,
+    Disabled: boolean,
+    Visible: boolean,
+    Destroyed: boolean,
+    Connections: { RBXScriptConnection },
+    Holder: Frame,
+
+    Display: (self: RuleList) -> (),
+    UpdateColors: (self: RuleList) -> (),
+    OnChanged: (self: RuleList, Func: (Items: { RuleItem }) -> ()) -> RuleList,
+    RunChanged: (self: RuleList) -> (),
+    Get: (self: RuleList) -> { RuleItem },
+    GetItems: (self: RuleList) -> { RuleItem },
+    GetItem: (self: RuleList, Index: number) -> RuleItem?,
+    SetValue: (self: RuleList, Items: { RuleItem | string }, SkipCallback: boolean?) -> (),
+    Set: (self: RuleList, Items: { RuleItem | string }, SkipCallback: boolean?) -> (),
+    SetItems: (self: RuleList, Items: { RuleItem | string }, SkipCallback: boolean?) -> (),
+    SetValues: (self: RuleList, Items: { RuleItem | string }, SkipCallback: boolean?) -> (),
+    AddItem: (self: RuleList, Item: RuleItem | string, Position: number?, SkipCallback: boolean?) -> RuleItem?,
+    Add: (self: RuleList, Item: RuleItem | string, Position: number?, SkipCallback: boolean?) -> RuleItem?,
+    RemoveItem: (self: RuleList, IndexOrItem: number | RuleItem, SkipCallback: boolean?) -> RuleItem?,
+    Remove: (self: RuleList, IndexOrItem: number | RuleItem, SkipCallback: boolean?) -> RuleItem?,
+    UpdateItem: (self: RuleList, IndexOrItem: number | RuleItem, Patch: { [any]: any }?, SkipCallback: boolean?) -> RuleItem?,
+    RefreshItems: (self: RuleList) -> (),
+    MoveItem: (self: RuleList, IndexOrItem: number | RuleItem, ToIndex: number, SkipCallback: boolean?) -> boolean,
+    SetEnabled: (self: RuleList, IndexOrItem: number | RuleItem, Enabled: boolean, SkipCallback: boolean?) -> (),
+    Clear: (self: RuleList, SkipCallback: boolean?) -> (),
+    SetDisabled: (self: RuleList, Disabled: boolean) -> (),
+    SetVisible: (self: RuleList, Visible: boolean) -> (),
+    SetText: (self: RuleList, Text: string?) -> (),
+    SetDescription: (self: RuleList, Description: string?) -> (),
+    SetPlaceholder: (self: RuleList, Text: string) -> (),
+    SetTooltip: (self: RuleList, Tooltip: string?, DisabledTooltip: string?) -> (),
+    Destroy: (self: RuleList) -> (),
+}
+
 export type Element =
     Label
     | Button
@@ -908,6 +1162,9 @@ export type Element =
     | Slider
     | Dropdown
     | PriorityList
+    | RuleList
+    | DataTable
+    | Callout
     | Viewport
     | Image
     | Video
@@ -921,6 +1178,8 @@ export type Option =
     | Slider
     | Dropdown
     | PriorityList
+    | RuleList
+    | DataTable
     | Viewport
     | Image
     | Video
@@ -953,6 +1212,14 @@ export type BaseGroupbox = {
     AddDropdown: (self: BaseGroupbox, Idx: string, Info: DropdownInfo) -> Dropdown,
     AddPriorityList: (self: BaseGroupbox, Idx: string, Info: PriorityListInfo) -> PriorityList,
     AddOrderList: (self: BaseGroupbox, Idx: string, Info: PriorityListInfo) -> PriorityList,
+    AddRuleList: (self: BaseGroupbox, Idx: string, Info: RuleListInfo) -> RuleList,
+    AddCardList: (self: BaseGroupbox, Idx: string, Info: RuleListInfo) -> RuleList,
+    AddTable: (self: BaseGroupbox, Idx: string?, Info: TableInfo) -> DataTable,
+    AddDataTable: (self: BaseGroupbox, Idx: string?, Info: TableInfo) -> DataTable,
+    AddCallout: (self: BaseGroupbox, IdxOrInfo: (string | CalloutInfo)?, Info: (CalloutInfo | CalloutVariant)?) -> Callout,
+    AddAlert: (self: BaseGroupbox, IdxOrInfo: (string | CalloutInfo)?, Info: (CalloutInfo | CalloutVariant)?) -> Callout,
+    AddSection: (self: BaseGroupbox, TextOrInfo: string | SectionInfo, Info: SectionInfo?) -> Section,
+    AddAccordion: (self: BaseGroupbox, TextOrInfo: string | SectionInfo, Info: SectionInfo?) -> Section,
     AddViewport: (self: BaseGroupbox, Idx: string, Info: ViewportInfo) -> Viewport,
     AddImage: (self: BaseGroupbox, Idx: string, Info: ImageInfo) -> Image,
     AddVideo: (self: BaseGroupbox, Idx: string, Info: VideoInfo) -> Video,
@@ -1643,6 +1910,7 @@ export type Library = {
     Toggled: boolean,
     Unloaded: boolean,
     Labels: { [string | number]: Label },
+    Callouts: { [string]: Callout },
     Buttons: { [string | number]: Button | SubButton },
     Toggles: { [string | number]: Toggle },
     Options: { [string | number]: Option },

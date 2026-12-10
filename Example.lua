@@ -305,6 +305,150 @@ Priority:AddPriorityList("TaskOrder", {
 	end,
 })
 
+local Rules = Tabs.Pickers:AddGroupbox({
+	Side = "Left",
+	Name = "Auto-Buy Rules",
+	IconName = "list-checks",
+	Description = "Card list, inline callout, collapsible sections and a data table.",
+})
+
+local RulePreview = Rules:AddCallout("RulePreview", {
+	Type = "Info",
+	Title = "Preview",
+	Text = "Add a rule to see what it will match.",
+})
+
+local Filters = Rules:AddSection("Filters", { Hint = "name / rarity" })
+Filters:AddInput("RuleName", {
+	Text = "Item Name",
+	Placeholder = "e.g. Golden Egg",
+	ClearTextOnFocus = false,
+})
+Filters:AddDropdown("RuleRarity", {
+	Text = "Min Rarity",
+	Values = { "Common", "Rare", "Epic", "Legendary" },
+	Default = "Rare",
+})
+
+local Limits = Rules:AddSection({ Text = "Limits", Collapsed = true })
+Limits:AddSlider("RuleMaxPrice", {
+	Text = "Max Price",
+	Default = 500,
+	Min = 0,
+	Max = 5000,
+	Rounding = 0,
+})
+
+local RuleList
+local function RefreshPreview()
+	local Items = RuleList:Get()
+	local Active = 0
+	local Seen, Duplicate = {}, nil
+	for _, Item in Items do
+		if Item.Enabled then
+			Active += 1
+			local Key = string.lower(Item.Title)
+			if Seen[Key] then
+				Duplicate = Item.Title
+			end
+			Seen[Key] = true
+		end
+	end
+
+	if Duplicate then
+		RulePreview:Set("Warning", ("Two active rules target '%s'; the higher one wins."):format(Duplicate), "Filter conflict")
+	elseif Active == 0 then
+		RulePreview:Set("Info", "No active rules - nothing will be bought.", "Preview")
+	else
+		RulePreview:Set("Success", ("%d active rule(s) will run top to bottom."):format(Active), "Preview")
+	end
+end
+
+RuleList = Rules:AddRuleList("BuyRules", {
+	Text = "Rules",
+	Description = "Top rule wins; toggle, reorder, edit or delete inline",
+	MaxRows = 4,
+	Items = {
+		{ Title = "Golden Egg", Summary = "Legendary+ | max 2,500", Rarity = "Legendary", MaxPrice = 2500 },
+		{ Title = "Dragon Pet", Summary = "Epic+ | max 900", Rarity = "Epic", MaxPrice = 900, Enabled = false },
+	},
+	OnEdit = function(Item)
+		Options.RuleName:SetValue(Item.Title)
+		Options.RuleRarity:SetValue(Item.Rarity or "Rare")
+		Options.RuleMaxPrice:SetValue(Item.MaxPrice or 500)
+		Filters:SetExpanded(true)
+	end,
+	OnDelete = function(Item)
+		Library:Notify("Removed rule: " .. Item.Title, 2)
+	end,
+	Callback = RefreshPreview,
+})
+
+Rules:AddButton("Add / Update Rule", function()
+	local Name = Options.RuleName.Value
+	if Name == "" then
+		RulePreview:Set("Error", "Enter an item name first.", "Can't add rule")
+		return
+	end
+
+	local Rarity = Options.RuleRarity.Value
+	local MaxPrice = Options.RuleMaxPrice.Value
+	local Patch = {
+		Title = Name,
+		Summary = ("%s+ | max %d"):format(Rarity, MaxPrice),
+		Rarity = Rarity,
+		MaxPrice = MaxPrice,
+	}
+
+	for _, Item in RuleList:Get() do
+		if Item.Title == Name then
+			RuleList:UpdateItem(Item, Patch)
+			return
+		end
+	end
+	RuleList:AddItem(Patch)
+end)
+
+RefreshPreview()
+
+local WonList = Rules:AddTable("WonList", {
+	Text = "Won List",
+	Columns = {
+		{ Name = "Item", Key = "Item" },
+		{ Name = "Price", Key = "Price", Width = 56, Align = "Right" },
+		{
+			Name = "Status",
+			Key = "Status",
+			Width = 58,
+			Color = function(Value)
+				return if Value == "Won" then Color3.fromRGB(34, 197, 94) else nil
+			end,
+		},
+	},
+	Rows = {
+		{ Item = "Golden Egg", Price = 2300, Status = "Won" },
+		{ Item = "Dragon Pet", Price = 880, Status = "Skipped" },
+	},
+	MaxRows = 5,
+	MaxEntries = 100,
+	AutoScroll = true,
+	OnRowClick = function(Row)
+		print("Clicked", Row.Item)
+	end,
+	Action = {
+		Icon = "x",
+		Risky = true,
+		Tooltip = "Remove entry",
+		Callback = function(_, Index)
+			Options.WonList:RemoveRow(Index)
+		end,
+	},
+})
+
+Rules:AddButton("Simulate Scan", function()
+	WonList:AddRow({ Item = "Mystery Box", Price = math.random(50, 900), Status = if math.random() > 0.5 then "Won" else "Skipped" })
+end)
+
 local Colors = Tabs.Pickers:AddGroupbox({
 	Side = "Right",
 	Name = "Colors",

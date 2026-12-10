@@ -281,6 +281,7 @@ local Library = {
 
     --// Elements \\--
     Labels = Labels,
+    Callouts = {},
     Buttons = Buttons,
     Toggles = Toggles,
     Options = Options,
@@ -1234,6 +1235,12 @@ local function CheckDepbox(Box, Search, ForceVisible: boolean?)
     local VisibleElements = 0
     local BestScore = 0
 
+    --// Sections: matching the section header reveals everything inside it
+    if not ForceVisible and Box.SearchName and TryFuzzyMatch(Box.SearchName, Search) then
+        ForceVisible = true
+        BestScore = FuzzyMatchScore(Box.SearchName, Search)
+    end
+
     for _, ElementInfo in Box.Elements do
         if ElementInfo.Type == "Divider" then
             ElementInfo.Holder.Visible = false
@@ -1286,6 +1293,10 @@ local function CheckDepbox(Box, Search, ForceVisible: boolean?)
     end
 
     Box.Holder.Visible = VisibleElements > 0
+    if Box.SetSearchExpanded then
+        --// Open collapsed sections that contain matches while searching
+        Box:SetSearchExpanded(VisibleElements > 0)
+    end
     return VisibleElements, BestScore
 end
 local function RestoreDepbox(Box)
@@ -1300,6 +1311,10 @@ local function RestoreDepbox(Box)
 
     for _, Depbox in Box.DependencyBoxes do
         RestoreDepbox(Depbox)
+    end
+
+    if Box.SetSearchExpanded then
+        Box:SetSearchExpanded(false, true)
     end
 
     Box.Holder.Visible = Box.Visible
@@ -11600,6 +11615,2558 @@ do
     end
 
     Funcs.AddOrderList = Funcs.AddPriorityList
+
+    --// Shared helpers for Callout / Section / Table / RuleList \\--
+    local function FindIcon(Names: { string }): any
+        for _, Name in Names do
+            local Icon = Library:GetIcon(Name)
+            if Icon then
+                return Icon
+            end
+        end
+
+        return nil
+    end
+
+    local function StripRichText(Text: string): string
+        return (Text:gsub("<[^>]->", ""))
+    end
+
+    local function RemoveFromParentList(Parent: any, ListName: string, Object: any)
+        --// The parent clears its own lists while destroying, so only detach when it survives
+        if Parent.Destroyed then
+            return
+        end
+
+        local List = Parent[ListName]
+        local Index = List and table.find(List, Object)
+        if Index then
+            table.remove(List, Index)
+        end
+    end
+
+    --// Inline Callout: compact Info / Success / Warning / Error tinted box inside a groupbox \\--
+    local CalloutVariants = {
+        info = {
+            Name = "Info",
+            Icons = { "info", "circle-alert" },
+            Color = function(): Color3
+                return Library.Scheme.AccentColor
+            end,
+        },
+        success = {
+            Name = "Success",
+            Icons = { "circle-check", "check-circle", "check" },
+            Color = function(): Color3
+                return Color3.fromRGB(34, 197, 94)
+            end,
+        },
+        warning = {
+            Name = "Warning",
+            Icons = { "triangle-alert", "alert-triangle", "circle-alert" },
+            Color = function(): Color3
+                return Color3.fromRGB(245, 158, 11)
+            end,
+        },
+        error = {
+            Name = "Error",
+            Icons = { "circle-x", "x-circle", "octagon-alert", "x" },
+            Color = function(): Color3
+                return Library.Scheme.RedColor
+            end,
+        },
+    }
+    local CalloutAliases = {
+        note = "info",
+        tip = "info",
+        ok = "success",
+        warn = "warning",
+        caution = "warning",
+        danger = "error",
+        fail = "error",
+        failure = "error",
+    }
+
+    local function ResolveCalloutVariant(Kind: any)
+        local Key = if typeof(Kind) == "string" then string.lower(Kind) else "info"
+        Key = CalloutAliases[Key] or Key
+        return CalloutVariants[Key] or CalloutVariants.info
+    end
+
+    function Funcs:AddCallout(...)
+        if self.Destroyed then return nil end
+
+        local First, Second = ...
+        local Idx = nil
+        local Info
+        if typeof(First) == "string" and typeof(Second) == "table" then
+            Idx = First
+            Info = Second
+        elseif typeof(First) == "table" then
+            Info = First
+        else
+            Info = { Text = First, Type = Second }
+        end
+
+        local Groupbox = self
+        local Container = Groupbox.Container
+
+        local Callout = {
+            Connections = {},
+            Destroyed = false,
+
+            Title = if typeof(Info.Title) == "string" and Info.Title ~= "" then Info.Title else nil,
+            Text = if Info.Text ~= nil then tostring(Info.Text) else "",
+            Variant = ResolveCalloutVariant(Info.Type or Info.Variant or Info.Kind).Name,
+            Color = if typeof(Info.Color) == "Color3" then Info.Color else nil,
+            Icon = Info.Icon,
+            RichText = Info.RichText == true,
+
+            Visible = Info.Visible ~= false,
+            Type = "Callout",
+
+            Parent = Groupbox,
+        }
+
+        local PadX = 9
+        local IconSize = 14
+        local IconGap = 7
+
+        local function GetTint(): Color3
+            return Callout.Color or ResolveCalloutVariant(Callout.Variant).Color()
+        end
+        local function GetBackground(): Color3
+            return Library.Scheme.MainColor:Lerp(GetTint(), 0.1)
+        end
+        local function GetOutline(): Color3
+            return Library.Scheme.OutlineColor:Lerp(GetTint(), 0.5)
+        end
+
+        local Holder = New("Frame", {
+            BackgroundColor3 = GetBackground,
+            Size = UDim2.new(1, 0, 0, 30),
+            Visible = Callout.Visible,
+            Parent = Container,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                Parent = Holder,
+            })
+        )
+        local Stroke = New("UIStroke", {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            Color = GetOutline,
+            Parent = Holder,
+        })
+
+        local TitleLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "FontMedium",
+            Size = UDim2.new(1, 0, 0, 14),
+            Text = Callout.Title or "",
+            TextColor3 = GetTint,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = Holder,
+        })
+
+        local BodyLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "Font",
+            RichText = Callout.RichText,
+            Size = UDim2.new(1, 0, 0, 14),
+            Text = Callout.Text,
+            TextColor3 = "FontColor",
+            TextSize = 12,
+            TextTransparency = 0.15,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Parent = Holder,
+        })
+
+        local IconObj: GuiObject? = nil
+
+        local function BuildIcon()
+            if IconObj then
+                IconObj:Destroy()
+                IconObj = nil
+            end
+
+            if Callout.Icon == false then
+                return
+            end
+
+            local Asset = nil
+            if typeof(Callout.Icon) == "string" and Callout.Icon ~= "" then
+                Asset = Library:GetCustomIcon(Callout.Icon)
+            end
+            if not Asset then
+                Asset = FindIcon(ResolveCalloutVariant(Callout.Variant).Icons)
+            end
+            if not Asset then
+                return
+            end
+
+            IconObj = Library:CreateIcon(Asset, {
+                BackgroundTransparency = 1,
+                ImageColor3 = GetTint,
+                Position = UDim2.fromOffset(PadX, 8),
+                Size = UDim2.fromOffset(IconSize, IconSize),
+                Parent = Holder,
+            })
+        end
+
+        --// Re-apply tint-derived colors right away (registry handles later theme changes)
+        local function Paint()
+            local Tint = GetTint()
+            Holder.BackgroundColor3 = GetBackground()
+            Stroke.Color = GetOutline()
+            TitleLabel.TextColor3 = Tint
+            if IconObj then
+                SetIconProperties(IconObj, { ImageColor3 = GetTint })
+            end
+        end
+
+        function Callout:Display()
+            if Callout.Destroyed then
+                return
+            end
+
+            local HasTitle = Callout.Title ~= nil
+            local HasBody = Callout.Text ~= ""
+            local TextX = if IconObj then PadX + IconSize + IconGap else PadX
+            local TextWidth = Holder.AbsoluteSize.X / Library.DPIScale - TextX - PadX
+
+            TitleLabel.Visible = HasTitle
+            TitleLabel.Text = Callout.Title or ""
+            TitleLabel.Position = UDim2.fromOffset(TextX, 8)
+            TitleLabel.Size = UDim2.new(1, -(TextX + PadX), 0, 14)
+
+            local BodyY = if HasTitle then 25 else 8
+            local BodyHeight = 0
+            if HasBody then
+                if TextWidth > 0 then
+                    local Measure = if Callout.RichText then StripRichText(Callout.Text) else Callout.Text
+                    local _, Y = Library:GetTextBounds(Measure, BodyLabel.FontFace, BodyLabel.TextSize, TextWidth)
+                    BodyHeight = math.max(Y, 14)
+                else
+                    BodyHeight = 14
+                end
+            end
+
+            BodyLabel.Visible = HasBody
+            BodyLabel.Text = Callout.Text
+            BodyLabel.Position = UDim2.fromOffset(TextX, BodyY)
+            BodyLabel.Size = UDim2.new(1, -(TextX + PadX), 0, BodyHeight)
+
+            local Height = if HasBody then BodyY + BodyHeight + 8 else 30
+            Holder.Size = UDim2.new(1, 0, 0, math.max(Height, 30))
+
+            if IconObj then
+                IconObj.Position = UDim2.fromOffset(PadX, 8)
+            end
+        end
+
+        function Callout:SetText(Text: string?)
+            Callout.Text = if Text ~= nil then tostring(Text) else ""
+            Callout:Display()
+            Groupbox:Resize()
+        end
+
+        function Callout:SetTitle(Title: string?)
+            Callout.Title = if typeof(Title) == "string" and Title ~= "" then Title else nil
+            Callout:Display()
+            Groupbox:Resize()
+        end
+
+        function Callout:SetVariant(Kind: string)
+            Callout.Variant = ResolveCalloutVariant(Kind).Name
+            BuildIcon()
+            Paint()
+            Callout:Display()
+            Groupbox:Resize()
+        end
+        Callout.SetType = Callout.SetVariant
+
+        function Callout:SetColor(Color: Color3?)
+            Callout.Color = if typeof(Color) == "Color3" then Color else nil
+            Paint()
+        end
+
+        function Callout:SetIcon(Icon: string | boolean | nil)
+            Callout.Icon = Icon
+            BuildIcon()
+            Paint()
+            Callout:Display()
+            Groupbox:Resize()
+        end
+
+        --// One call for live previews: Callout:Set("Warning", "Rule overlaps 'Sell'", "Conflict")
+        function Callout:Set(Kind: string?, Text: string?, Title: string?)
+            if Kind ~= nil then
+                Callout.Variant = ResolveCalloutVariant(Kind).Name
+                BuildIcon()
+                Paint()
+            end
+            if Text ~= nil then
+                Callout.Text = tostring(Text)
+            end
+            if Title ~= nil then
+                Callout.Title = if Title ~= "" then Title else nil
+            end
+            Callout:Display()
+            Groupbox:Resize()
+        end
+
+        function Callout:SetVisible(Visible: boolean)
+            Callout.Visible = Visible == true
+            Holder.Visible = Callout.Visible
+            if Callout.Visible then
+                Callout:Display()
+            end
+            Groupbox:Resize()
+        end
+
+        function Callout:Destroy()
+            if Callout.Destroyed then
+                return
+            end
+            Callout.Destroyed = true
+
+            for _, Connection in Callout.Connections do
+                Connection:Disconnect()
+            end
+
+            if Holder then
+                Holder:Destroy()
+            end
+
+            RemoveFromParentList(Groupbox, "Elements", Callout)
+            if Idx and Library.Callouts[Idx] == Callout then
+                Library.Callouts[Idx] = nil
+            end
+
+            if not Groupbox.Destroyed then
+                Groupbox:Resize()
+            end
+        end
+
+        BuildIcon()
+        Callout:Display()
+
+        local LastWidth = Holder.AbsoluteSize.X
+        table.insert(Callout.Connections, Holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if Holder.AbsoluteSize.X == LastWidth then
+                return
+            end
+            LastWidth = Holder.AbsoluteSize.X
+
+            Callout:Display()
+            Groupbox:Resize()
+        end))
+
+        Groupbox:Resize()
+
+        Callout.Holder = Holder
+        table.insert(Groupbox.Elements, Callout)
+
+        if Idx then
+            Library.Callouts[Idx] = Callout
+        end
+
+        return Callout
+    end
+
+    Funcs.AddAlert = Funcs.AddCallout
+
+    --// Inline collapsible section: a header inside a groupbox that hides/shows its own elements \\--
+    function Funcs:AddSection(...)
+        if self.Destroyed then return nil end
+
+        local First, Second = ...
+        local Info
+        if typeof(First) == "table" then
+            Info = First
+        else
+            Info = if typeof(Second) == "table" then Second else {}
+            Info.Text = Info.Text or First
+        end
+
+        local Groupbox = self
+        local Container = Groupbox.Container
+
+        local Expanded = true
+        if typeof(Info.Expanded) == "boolean" then
+            Expanded = Info.Expanded
+        elseif typeof(Info.Collapsed) == "boolean" then
+            Expanded = not Info.Collapsed
+        elseif typeof(Info.Default) == "boolean" then
+            Expanded = Info.Default
+        end
+
+        local HeaderHeight = 24
+        local ContentGap = 6
+        local Indent = math.max(tonumber(Info.Indent) or 8, 0)
+        local ChevronTweenInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+        local Holder = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, HeaderHeight),
+            Parent = Container,
+        })
+
+        local Header = New("TextButton", {
+            AutoButtonColor = false,
+            BackgroundColor3 = "MainColor",
+            Size = UDim2.new(1, 0, 0, HeaderHeight),
+            Text = "",
+            Parent = Holder,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                Parent = Header,
+            })
+        )
+        local HeaderStroke = New("UIStroke", {
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            Color = "OutlineColor",
+            Parent = Header,
+        })
+
+        local Chevron = Library:CreateIcon(Library:GetIcon("chevron-down"), {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            ImageColor3 = "FontColor",
+            ImageTransparency = 0.25,
+            Position = UDim2.new(0, 14, 0.5, 0),
+            Rotation = if Expanded then 0 else -90,
+            Size = UDim2.fromOffset(12, 12),
+            Parent = Header,
+        })
+
+        local TextX = 26
+        if typeof(Info.Icon) == "string" and Info.Icon ~= "" then
+            local Asset = Library:GetCustomIcon(Info.Icon)
+            if Asset then
+                Library:CreateIcon(Asset, {
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    BackgroundTransparency = 1,
+                    ImageColor3 = "FontColor",
+                    ImageTransparency = 0.2,
+                    Position = UDim2.new(0, TextX, 0.5, 0),
+                    Size = UDim2.fromOffset(13, 13),
+                    Parent = Header,
+                })
+                TextX += 19
+            end
+        end
+
+        local TitleLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "FontMedium",
+            Position = UDim2.fromOffset(TextX, 0),
+            Size = UDim2.new(1, -(TextX + 8), 1, 0),
+            Text = tostring(Info.Text or Info.Name or Info.Title or "Section"),
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = Header,
+        })
+
+        --// Optional short right-aligned hint, e.g. "3 active"
+        local HintLabel = New("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0),
+            BackgroundTransparency = 1,
+            FontFace = "Font",
+            Position = UDim2.new(1, -8, 0, 0),
+            Size = UDim2.new(0.45, 0, 1, 0),
+            Text = "",
+            TextColor3 = "MutedFontColor",
+            TextSize = 11,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Visible = false,
+            Parent = Header,
+        })
+
+        local Guide = New("Frame", {
+            BackgroundColor3 = "OutlineColor",
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(math.floor(Indent / 2) - 1, HeaderHeight + ContentGap),
+            Size = UDim2.new(0, 1, 0, 0),
+            Visible = Indent >= 4,
+            Parent = Holder,
+        })
+
+        local Content = New("Frame", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(Indent, HeaderHeight + ContentGap),
+            Size = UDim2.new(1, -Indent, 0, 0),
+            Parent = Holder,
+        })
+        local ContentList = New("UIListLayout", {
+            Padding = UDim.new(0, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = Content,
+        })
+
+        local Section = {
+            Type = "Section",
+
+            Connections = {},
+            Destroyed = false,
+
+            Text = TitleLabel.Text,
+            SearchName = TitleLabel.Text,
+            Hint = nil,
+            Expanded = Expanded,
+            SearchExpanded = false,
+            Callback = Info.Callback,
+
+            --// Depbox-compatible fields so search, dependency boxes and nested elements just work
+            Visible = Info.Visible ~= false,
+            Holder = Holder,
+            Container = Content,
+            Tab = Groupbox.Tab,
+            BoxHolder = Groupbox.BoxHolder,
+            RefreshBoxHolderLayout = Groupbox.RefreshBoxHolderLayout,
+
+            Elements = {},
+            DependencyBoxes = {},
+
+            Parent = Groupbox,
+        }
+
+        Holder.Visible = Section.Visible
+
+        local ChevronTween = nil
+        local function SyncChevron(Animate: boolean?)
+            local Open = Section.Expanded or Section.SearchExpanded
+            local Target = if Open then 0 else -90
+            if ChevronTween then
+                StopTween(ChevronTween, true)
+                ChevronTween = nil
+            end
+            if Animate then
+                ChevronTween = TweenService:Create(Chevron, ChevronTweenInfo, { Rotation = Target })
+                ChevronTween:Play()
+            else
+                Chevron.Rotation = Target
+            end
+        end
+
+        function Section:Resize()
+            if Section.Destroyed then
+                return
+            end
+
+            local Open = Section.Expanded or Section.SearchExpanded
+            local ContentHeight = ContentList.AbsoluteContentSize.Y / Library.DPIScale
+            local ShowBody = Open and ContentHeight > 0
+
+            Content.Visible = Open
+            Content.Size = UDim2.new(1, -Indent, 0, ContentHeight)
+            Guide.Size = UDim2.new(0, 1, 0, ContentHeight)
+            Guide.Visible = ShowBody and Indent >= 4
+            Holder.Size = UDim2.new(1, 0, 0, HeaderHeight + (if ShowBody then ContentGap + ContentHeight else 0))
+
+            Groupbox:Resize()
+        end
+
+        function Section:SetExpanded(State: boolean, SkipCallback: boolean?)
+            State = State == true
+            if Section.Expanded == State then
+                return
+            end
+
+            Section.Expanded = State
+            SyncChevron(true)
+            Section:Resize()
+            --// Layout of freshly shown children settles a frame later
+            task.defer(Section.Resize, Section)
+
+            if not SkipCallback then
+                Library:SafeCallback(Section.Callback, State)
+            end
+        end
+
+        function Section:SetCollapsed(State: boolean, SkipCallback: boolean?)
+            Section:SetExpanded(not State, SkipCallback)
+        end
+
+        function Section:Toggle()
+            Section:SetExpanded(not Section.Expanded)
+        end
+
+        function Section:IsExpanded(): boolean
+            return Section.Expanded
+        end
+
+        function Section:OnToggled(Func)
+            Section.Callback = Func
+            return Section
+        end
+
+        --// Search temporarily opens a collapsed section that holds matches (see CheckDepbox)
+        function Section:SetSearchExpanded(State: boolean, NoResize: boolean?)
+            State = State == true
+            if Section.SearchExpanded == State then
+                return
+            end
+
+            Section.SearchExpanded = State
+            SyncChevron(false)
+            if not NoResize then
+                Section:Resize()
+            end
+        end
+
+        function Section:SetText(Text: string)
+            Section.Text = tostring(Text or "")
+            Section.SearchName = Section.Text
+            TitleLabel.Text = Section.Text
+        end
+        Section.SetTitle = Section.SetText
+
+        function Section:SetHint(Hint: string?)
+            Section.Hint = if typeof(Hint) == "string" and Hint ~= "" then Hint else nil
+            HintLabel.Text = Section.Hint or ""
+            HintLabel.Visible = Section.Hint ~= nil
+            TitleLabel.Size = UDim2.new(if Section.Hint then 0.55 else 1, -(TextX + 8), 1, 0)
+        end
+
+        function Section:SetVisible(Visible: boolean)
+            Section.Visible = Visible == true
+            Holder.Visible = Section.Visible
+            Section:Resize()
+        end
+
+        --// Dependency-box style refresh hook; sections have no dependencies of their own
+        function Section:Update()
+            Section:Resize()
+        end
+
+        table.insert(Section.Connections, Header.MouseButton1Click:Connect(function()
+            Section:SetExpanded(not Section.Expanded)
+        end))
+        table.insert(Section.Connections, Header.MouseEnter:Connect(function()
+            TweenService:Create(Header, Library.HoverTweenInfo, {
+                BackgroundColor3 = GetSchemeValue("HoverColor"),
+            }):Play()
+            TweenService:Create(HeaderStroke, Library.HoverTweenInfo, {
+                Color = Library:GetLighterColor(Library.Scheme.OutlineColor),
+            }):Play()
+        end))
+        table.insert(Section.Connections, Header.MouseLeave:Connect(function()
+            TweenService:Create(Header, Library.HoverTweenInfo, {
+                BackgroundColor3 = Library.Scheme.MainColor,
+            }):Play()
+            TweenService:Create(HeaderStroke, Library.HoverTweenInfo, {
+                Color = Library.Scheme.OutlineColor,
+            }):Play()
+        end))
+        table.insert(Section.Connections, ContentList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            Section:Resize()
+        end))
+
+        setmetatable(Section, BaseGroupbox)
+
+        function Section:Destroy()
+            if Section.Destroyed then
+                return
+            end
+            Section.Destroyed = true
+
+            if ChevronTween then
+                StopTween(ChevronTween, true)
+                ChevronTween = nil
+            end
+
+            for _, Connection in Section.Connections do
+                Connection:Disconnect()
+            end
+
+            for _, Element in Section.Elements do
+                if Element.Destroy then
+                    Element:Destroy()
+                end
+            end
+            table.clear(Section.Elements)
+
+            for _, SubBox in Section.DependencyBoxes do
+                if SubBox.Destroy then
+                    SubBox:Destroy()
+                end
+            end
+            table.clear(Section.DependencyBoxes)
+
+            if Holder then
+                Holder:Destroy()
+            end
+
+            RemoveFromParentList(Groupbox, "DependencyBoxes", Section)
+            if not Groupbox.Destroyed then
+                Groupbox:Resize()
+            end
+        end
+
+        if typeof(Info.Hint) == "string" then
+            Section:SetHint(Info.Hint)
+        end
+
+        --// Sections live in the parent's DependencyBoxes so search descends into them
+        table.insert(Groupbox.DependencyBoxes, Section)
+        SyncChevron(false)
+        Section:Resize()
+
+        return Section
+    end
+
+    Funcs.AddAccordion = Funcs.AddSection
+
+    --// Scrollable data table: column headers, optional row click and per-row action button \\--
+    function Funcs:AddTable(Idx, Info)
+        if self.Destroyed then return nil end
+
+        if typeof(Idx) == "table" and Info == nil then
+            Info = Idx
+            Idx = nil
+        end
+        Info = if typeof(Info) == "table" then Info else {}
+
+        local Groupbox = self
+        local Container = Groupbox.Container
+
+        local RowHeight = math.max(tonumber(Info.RowHeight) or 22, 16)
+        local HeaderRowHeight = 22
+        local CellPad = 6
+
+        local DataTable = {
+            Connections = {},
+            Destroyed = false,
+
+            Text = Info.Text,
+            Description = Info.Description,
+            Columns = {},
+            Rows = {},
+            MaxRows = math.max(tonumber(Info.MaxRows) or 6, 1),
+            MaxEntries = if tonumber(Info.MaxEntries) then math.max(math.floor(tonumber(Info.MaxEntries) :: number), 1) else nil,
+            Placeholder = tostring(Info.Placeholder or Info.EmptyText or "No entries"),
+            AutoScroll = Info.AutoScroll == true,
+            Striped = Info.Striped ~= false,
+            ShowHeader = Info.ShowHeader ~= false,
+            OnRowClick = Info.OnRowClick or Info.Callback,
+            Action = if typeof(Info.Action) == "table" then Info.Action else nil,
+
+            Tooltip = Info.Tooltip,
+            DisabledTooltip = Info.DisabledTooltip,
+            TooltipTable = nil,
+
+            Disabled = Info.Disabled == true,
+            Visible = Info.Visible ~= false,
+
+            Type = "Table",
+        }
+
+        local HasText = typeof(Info.Text) == "string" and Info.Text ~= ""
+        local HasDesc = typeof(Info.Description) == "string" and Info.Description ~= ""
+        local function GetTitleHeight(): number
+            return (if HasText then 16 else 0) + (if HasDesc then 14 else 0) + (if HasText or HasDesc then 4 else 0)
+        end
+
+        local Holder = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 60),
+            Visible = DataTable.Visible,
+            Parent = Container,
+        })
+
+        local Label = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "FontMedium",
+            Size = UDim2.new(1, 0, 0, 14),
+            Text = Info.Text or "",
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = HasText,
+            Parent = Holder,
+        })
+
+        local DescLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "Font",
+            Position = UDim2.fromOffset(0, if HasText then 15 else 0),
+            Size = UDim2.new(1, 0, 0, 13),
+            Text = Info.Description or "",
+            TextColor3 = "MutedFontColor",
+            TextSize = 11,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = HasDesc,
+            Parent = Holder,
+        })
+
+        local Box = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            BackgroundColor3 = "MainColor",
+            ClipsDescendants = true,
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 40),
+            Parent = Holder,
+        })
+        New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = Box,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                Parent = Box,
+            })
+        )
+
+        local HeaderFrame = New("Frame", {
+            BackgroundColor3 = "BackgroundColor",
+            BackgroundTransparency = 0.5,
+            Size = UDim2.new(1, 0, 0, HeaderRowHeight),
+            Parent = Box,
+        })
+        local HeaderLine = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            BackgroundColor3 = "InlineColor",
+            BorderSizePixel = 0,
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 1),
+            Parent = HeaderFrame,
+        })
+
+        local Scroller = New("ScrollingFrame", {
+            BackgroundTransparency = 1,
+            CanvasSize = UDim2.fromOffset(0, 0),
+            Position = UDim2.fromOffset(0, HeaderRowHeight),
+            ScrollBarImageColor3 = "FontColor",
+            ScrollBarImageTransparency = 0.6,
+            ScrollBarThickness = 2,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            Size = UDim2.new(1, 0, 0, RowHeight),
+            Parent = Box,
+        })
+
+        local EmptyLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, RowHeight),
+            Text = DataTable.Placeholder,
+            TextColor3 = "MutedFontColor",
+            TextSize = 12,
+            Visible = true,
+            Parent = Scroller,
+        })
+
+        if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
+            DataTable.TooltipTable = Library:AddTooltip(Info.Tooltip, Info.DisabledTooltip, Holder)
+        end
+
+        local Entries = {}
+        local HeaderCells = {}
+        local ActionWidth = 0
+
+        local function NormalizeColumns(Columns: any): { any }
+            local Result = {}
+            if typeof(Columns) ~= "table" then
+                return Result
+            end
+
+            for Index, Column in Columns do
+                if typeof(Column) == "string" then
+                    Column = { Name = Column }
+                end
+                if typeof(Column) ~= "table" then
+                    continue
+                end
+
+                local Name = tostring(Column.Name or Column.Text or Column.Title or Column.Key or ("Column " .. tostring(Index)))
+                local Align = if typeof(Column.Align) == "string" then string.lower(Column.Align) else "left"
+
+                table.insert(Result, {
+                    Name = Name,
+                    Key = if Column.Key ~= nil then Column.Key else Name,
+                    Index = #Result + 1,
+                    Width = if tonumber(Column.Width) then math.max(tonumber(Column.Width) :: number, 12) else nil,
+                    Weight = math.max(tonumber(Column.Weight) or 1, 0.01),
+                    Align = if Align == "right"
+                        then Enum.TextXAlignment.Right
+                        elseif Align == "center" then Enum.TextXAlignment.Center
+                        else Enum.TextXAlignment.Left,
+                    Format = if typeof(Column.Format) == "function" then Column.Format else nil,
+                    Color = Column.Color,
+                    PosScale = 0,
+                    PosOffset = 0,
+                    SizeScale = 0,
+                    SizeOffset = 0,
+                })
+            end
+
+            return Result
+        end
+
+        local function ComputeActionWidth()
+            local Action = DataTable.Action
+            if not Action then
+                ActionWidth = 0
+                return
+            end
+
+            if typeof(Action.Width) == "number" then
+                ActionWidth = Action.Width
+            elseif typeof(Action.Text) == "string" and Action.Text ~= "" then
+                local X = Library:GetTextBounds(Action.Text, Library.Scheme.Font, 11)
+                ActionWidth = math.ceil(X) + 16
+            else
+                ActionWidth = 26
+            end
+        end
+
+        --// Fixed-width columns take pixels, the rest share what's left by Weight (pure UDim math, no resize hooks)
+        local function ComputeGeometry()
+            local FixedTotal = ActionWidth
+            local WeightTotal = 0
+            for _, Column in DataTable.Columns do
+                if Column.Width then
+                    FixedTotal += Column.Width
+                else
+                    WeightTotal += Column.Weight
+                end
+            end
+
+            local Scale, Offset = 0, 0
+            for _, Column in DataTable.Columns do
+                local WidthScale, WidthOffset = 0, 0
+                if Column.Width then
+                    WidthOffset = Column.Width
+                elseif WeightTotal > 0 then
+                    local Fraction = Column.Weight / WeightTotal
+                    WidthScale = Fraction
+                    WidthOffset = -FixedTotal * Fraction
+                end
+
+                Column.PosScale, Column.PosOffset = Scale, Offset
+                Column.SizeScale, Column.SizeOffset = WidthScale, WidthOffset
+                Scale += WidthScale
+                Offset += WidthOffset
+            end
+        end
+
+        local function CellPosition(Column): UDim2
+            return UDim2.new(Column.PosScale, Column.PosOffset + CellPad, 0, 0)
+        end
+        local function CellSize(Column): UDim2
+            return UDim2.new(Column.SizeScale, Column.SizeOffset - CellPad * 2, 1, 0)
+        end
+
+        local function GetCellValue(Row: any, Column): any
+            if typeof(Row) ~= "table" then
+                return if Column.Index == 1 then Row else nil
+            end
+
+            local Value = Row[Column.Key]
+            if Value == nil then
+                Value = Row[Column.Index]
+            end
+            return Value
+        end
+
+        local function FormatCell(Row: any, Column): (string, any)
+            local Value = GetCellValue(Row, Column)
+            local Text
+            if Column.Format then
+                Text = Library:SafeCallback(Column.Format, Value, Row)
+            end
+            if Text == nil then
+                Text = if Value == nil then "" else Value
+            end
+
+            local Color = "FontColor"
+            if typeof(Column.Color) == "Color3" then
+                Color = Column.Color
+            elseif typeof(Column.Color) == "function" then
+                local Result = Library:SafeCallback(Column.Color, Value, Row)
+                if typeof(Result) == "Color3" then
+                    Color = Result
+                end
+            end
+
+            return tostring(Text), Color
+        end
+
+        local function BuildHeader()
+            for _, Cell in HeaderCells do
+                Cell:Destroy()
+            end
+            table.clear(HeaderCells)
+
+            for _, Column in DataTable.Columns do
+                table.insert(HeaderCells, New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    FontFace = "FontMedium",
+                    Position = CellPosition(Column),
+                    Size = CellSize(Column),
+                    Text = Column.Name,
+                    TextColor3 = "MutedFontColor",
+                    TextSize = 11,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextXAlignment = Column.Align,
+                    Parent = HeaderFrame,
+                }))
+            end
+        end
+
+        local function UpdateHeight()
+            local Count = #Entries
+            local VisibleRows = math.clamp(Count, 1, DataTable.MaxRows)
+            local ScrollHeight = VisibleRows * RowHeight
+            local HeaderSize = if DataTable.ShowHeader then HeaderRowHeight else 0
+            local BoxHeight = HeaderSize + ScrollHeight
+
+            HeaderFrame.Visible = DataTable.ShowHeader
+            Scroller.Position = UDim2.fromOffset(0, HeaderSize)
+            Scroller.Size = UDim2.new(1, 0, 0, ScrollHeight)
+            Scroller.CanvasSize = UDim2.fromOffset(0, math.max(Count, 1) * RowHeight)
+            Box.Size = UDim2.new(1, 0, 0, BoxHeight)
+            Holder.Size = UDim2.new(1, 0, 0, GetTitleHeight() + BoxHeight)
+            EmptyLabel.Visible = Count == 0
+
+            Groupbox:Resize()
+        end
+
+        local function StyleEntry(Entry, Hovered: boolean?)
+            local Striped = DataTable.Striped and Entry.Index % 2 == 0
+            local Clickable = typeof(DataTable.OnRowClick) == "function" and not DataTable.Disabled
+            local Transparency = if Hovered and Clickable then 0 elseif Striped then 0.55 else 1
+
+            TweenService:Create(Entry.Frame, Library.HoverTweenInfo, {
+                BackgroundColor3 = if Hovered and Clickable then GetSchemeValue("HoverColor") else Library.Scheme.BackgroundColor,
+                BackgroundTransparency = Transparency,
+            }):Play()
+
+            for _, Cell in Entry.Cells do
+                Cell.TextTransparency = if DataTable.Disabled then 0.6 else 0
+            end
+        end
+
+        local function LayoutEntries()
+            for Index, Entry in Entries do
+                Entry.Index = Index
+                Entry.Frame.Position = UDim2.fromOffset(0, (Index - 1) * RowHeight)
+                StyleEntry(Entry, Entry.Hovered)
+            end
+        end
+
+        local function FillEntry(Entry)
+            for Index, Column in DataTable.Columns do
+                local Cell = Entry.Cells[Index]
+                if not Cell then
+                    continue
+                end
+
+                local Text, Color = FormatCell(Entry.Data, Column)
+                Cell.Text = Text
+                FillInstance({ TextColor3 = Color }, Cell)
+            end
+        end
+
+        local function DestroyEntry(Entry)
+            for _, Connection in Entry.Connections do
+                Connection:Disconnect()
+            end
+            if Entry.Frame then
+                Entry.Frame:Destroy()
+            end
+        end
+
+        local function CreateEntry(Data: any)
+            local Clickable = typeof(DataTable.OnRowClick) == "function"
+            local Frame = New(if Clickable then "TextButton" else "Frame", {
+                BackgroundColor3 = "BackgroundColor",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, -2, 0, RowHeight),
+                Parent = Scroller,
+            })
+            if Clickable then
+                Frame.AutoButtonColor = false
+                Frame.Text = ""
+            end
+
+            local Entry = {
+                Data = Data,
+                Frame = Frame,
+                Cells = {},
+                Connections = {},
+                Hovered = false,
+                Index = 0,
+            }
+
+            for _, Column in DataTable.Columns do
+                table.insert(Entry.Cells, New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    FontFace = "Font",
+                    Position = CellPosition(Column),
+                    Size = CellSize(Column),
+                    Text = "",
+                    TextSize = 12,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextXAlignment = Column.Align,
+                    Parent = Frame,
+                }))
+            end
+            FillEntry(Entry)
+
+            table.insert(Entry.Connections, Frame.MouseEnter:Connect(function()
+                Entry.Hovered = true
+                StyleEntry(Entry, true)
+            end))
+            table.insert(Entry.Connections, Frame.MouseLeave:Connect(function()
+                Entry.Hovered = false
+                StyleEntry(Entry, false)
+            end))
+
+            if Clickable then
+                table.insert(Entry.Connections, (Frame :: TextButton).MouseButton1Click:Connect(function()
+                    if DataTable.Disabled or DataTable.Destroyed then
+                        return
+                    end
+                    Library:SafeCallback(DataTable.OnRowClick, Entry.Data, Entry.Index)
+                end))
+            end
+
+            local Action = DataTable.Action
+            if Action then
+                local IsRisky = Action.Risky == true
+                local ActionButton = New("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    AutoButtonColor = false,
+                    BackgroundColor3 = "MainColor",
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(1, -3, 0.5, 0),
+                    Size = UDim2.fromOffset(ActionWidth - 6, RowHeight - 6),
+                    Text = if typeof(Action.Text) == "string" and not Action.Icon then Action.Text else "",
+                    TextColor3 = if IsRisky then "RedColor" else "FontColor",
+                    TextSize = 11,
+                    ZIndex = 3,
+                    Parent = Frame,
+                })
+                New("UICorner", {
+                    CornerRadius = UDim.new(0, 4),
+                    Parent = ActionButton,
+                })
+                local ActionStroke = New("UIStroke", {
+                    ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                    Color = "OutlineColor",
+                    Transparency = 0.4,
+                    Parent = ActionButton,
+                })
+
+                if typeof(Action.Icon) == "string" then
+                    local Asset = Library:GetCustomIcon(Action.Icon)
+                    if Asset then
+                        Library:CreateIcon(Asset, {
+                            AnchorPoint = Vector2.new(0.5, 0.5),
+                            BackgroundTransparency = 1,
+                            ImageColor3 = if IsRisky then "RedColor" else "FontColor",
+                            ImageTransparency = 0.15,
+                            Position = UDim2.fromScale(0.5, 0.5),
+                            Size = UDim2.fromOffset(12, 12),
+                            ZIndex = 3,
+                            Parent = ActionButton,
+                        })
+                    end
+                end
+
+                if typeof(Action.Tooltip) == "string" then
+                    local ActionTooltip = Library:AddTooltip(Action.Tooltip, nil :: any, ActionButton)
+                    table.insert(Entry.Connections, {
+                        Disconnect = function()
+                            ActionTooltip:Destroy()
+                        end,
+                    } :: any)
+                end
+
+                table.insert(Entry.Connections, ActionButton.MouseEnter:Connect(function()
+                    if DataTable.Disabled then return end
+                    TweenService:Create(ActionButton, Library.HoverTweenInfo, { BackgroundTransparency = 0 }):Play()
+                    TweenService:Create(ActionStroke, Library.HoverTweenInfo, { Transparency = 0 }):Play()
+                end))
+                table.insert(Entry.Connections, ActionButton.MouseLeave:Connect(function()
+                    TweenService:Create(ActionButton, Library.HoverTweenInfo, { BackgroundTransparency = 1 }):Play()
+                    TweenService:Create(ActionStroke, Library.HoverTweenInfo, { Transparency = 0.4 }):Play()
+                end))
+                table.insert(Entry.Connections, ActionButton.MouseButton1Click:Connect(function()
+                    if DataTable.Disabled or DataTable.Destroyed then
+                        return
+                    end
+                    Library:SafeCallback(Action.Callback, Entry.Data, Entry.Index)
+                end))
+            end
+
+            return Entry
+        end
+
+        local function IsNearBottom(): boolean
+            local MaxY = math.max(Scroller.AbsoluteCanvasSize.Y - Scroller.AbsoluteWindowSize.Y, 0)
+            return Scroller.CanvasPosition.Y >= MaxY - RowHeight * Library.DPIScale
+        end
+
+        local function TrimEntries(FromTop: boolean)
+            local Limit = DataTable.MaxEntries
+            if not Limit then
+                return
+            end
+
+            while #Entries > Limit do
+                local Index = if FromTop then 1 else #Entries
+                DestroyEntry(table.remove(Entries, Index))
+                table.remove(DataTable.Rows, Index)
+            end
+        end
+
+        local function Rebuild()
+            local Canvas = Scroller.CanvasPosition
+            for _, Entry in Entries do
+                DestroyEntry(Entry)
+            end
+            table.clear(Entries)
+
+            for _, Row in DataTable.Rows do
+                table.insert(Entries, CreateEntry(Row))
+            end
+
+            LayoutEntries()
+            UpdateHeight()
+            Scroller.CanvasPosition = Canvas
+        end
+
+        function DataTable:SetColumns(Columns: { any })
+            DataTable.Columns = NormalizeColumns(Columns)
+            ComputeActionWidth()
+            ComputeGeometry()
+            BuildHeader()
+            Rebuild()
+        end
+
+        function DataTable:SetRows(Rows: { any })
+            DataTable.Rows = if typeof(Rows) == "table" then table.clone(Rows) else {}
+            local Limit = DataTable.MaxEntries
+            if Limit then
+                while #DataTable.Rows > Limit do
+                    table.remove(DataTable.Rows)
+                end
+            end
+            Rebuild()
+        end
+        DataTable.SetValue = DataTable.SetRows
+        DataTable.SetValues = DataTable.SetRows
+        DataTable.Refresh = DataTable.SetRows
+
+        --// Append a row (or prepend with AtTop); with MaxEntries the oldest row on the other end is dropped
+        function DataTable:AddRow(Row: any, AtTop: boolean?)
+            if Row == nil then
+                return
+            end
+
+            local FollowBottom = DataTable.AutoScroll and not AtTop and IsNearBottom()
+            local Entry = CreateEntry(Row)
+            if AtTop then
+                table.insert(DataTable.Rows, 1, Row)
+                table.insert(Entries, 1, Entry)
+            else
+                table.insert(DataTable.Rows, Row)
+                table.insert(Entries, Entry)
+            end
+            TrimEntries(not AtTop)
+
+            LayoutEntries()
+            UpdateHeight()
+
+            if FollowBottom then
+                DataTable:ScrollToBottom()
+            elseif AtTop and DataTable.AutoScroll then
+                Scroller.CanvasPosition = Vector2.zero
+            end
+        end
+        DataTable.Push = DataTable.AddRow
+
+        function DataTable:RemoveRow(Index: number)
+            if typeof(Index) ~= "number" or not Entries[Index] then
+                return nil
+            end
+
+            DestroyEntry(table.remove(Entries, Index))
+            local Removed = table.remove(DataTable.Rows, Index)
+            LayoutEntries()
+            UpdateHeight()
+
+            return Removed
+        end
+
+        function DataTable:UpdateRow(Index: number, Row: any)
+            local Entry = Entries[Index]
+            if not Entry then
+                return
+            end
+
+            if Row ~= nil then
+                Entry.Data = Row
+                DataTable.Rows[Index] = Row
+            end
+            FillEntry(Entry)
+        end
+
+        function DataTable:FindRow(Predicate: (Row: any, Index: number) -> boolean): (any, number?)
+            for Index, Row in DataTable.Rows do
+                if Predicate(Row, Index) then
+                    return Row, Index
+                end
+            end
+            return nil, nil
+        end
+
+        function DataTable:GetRow(Index: number): any
+            return DataTable.Rows[Index]
+        end
+
+        function DataTable:GetRows(): { any }
+            return table.clone(DataTable.Rows)
+        end
+        DataTable.Get = DataTable.GetRows
+
+        function DataTable:Clear()
+            DataTable:SetRows({})
+        end
+
+        function DataTable:ScrollToBottom()
+            task.defer(function()
+                if DataTable.Destroyed then
+                    return
+                end
+                local MaxY = math.max(Scroller.AbsoluteCanvasSize.Y - Scroller.AbsoluteWindowSize.Y, 0)
+                Scroller.CanvasPosition = Vector2.new(0, MaxY)
+            end)
+        end
+
+        function DataTable:ScrollToTop()
+            Scroller.CanvasPosition = Vector2.zero
+        end
+
+        function DataTable:SetPlaceholder(Text: string)
+            DataTable.Placeholder = tostring(Text or "")
+            EmptyLabel.Text = DataTable.Placeholder
+        end
+
+        function DataTable:SetText(Text: string?)
+            DataTable.Text = Text
+            HasText = typeof(Text) == "string" and Text ~= ""
+            Label.Text = Text or ""
+            Label.Visible = HasText
+            DescLabel.Position = UDim2.fromOffset(0, if HasText then 15 else 0)
+            UpdateHeight()
+        end
+
+        function DataTable:SetDescription(Description: string?)
+            DataTable.Description = Description
+            HasDesc = typeof(Description) == "string" and Description ~= ""
+            DescLabel.Text = Description or ""
+            DescLabel.Visible = HasDesc
+            UpdateHeight()
+        end
+
+        function DataTable:SetDisabled(Disabled: boolean)
+            DataTable.Disabled = Disabled == true
+            Label.TextTransparency = if DataTable.Disabled then 0.8 else 0
+            DescLabel.TextTransparency = if DataTable.Disabled then 0.8 else 0
+            if DataTable.TooltipTable then
+                DataTable.TooltipTable.Disabled = DataTable.Disabled
+            end
+            LayoutEntries()
+        end
+
+        function DataTable:SetVisible(Visible: boolean)
+            DataTable.Visible = Visible == true
+            Holder.Visible = DataTable.Visible
+            Groupbox:Resize()
+        end
+
+        function DataTable:SetTooltip(Tooltip: string?, DisabledTooltip: string?)
+            DataTable.Tooltip = Tooltip
+            DataTable.DisabledTooltip = DisabledTooltip
+            if DataTable.TooltipTable then
+                DataTable.TooltipTable:Destroy()
+                DataTable.TooltipTable = nil
+            end
+            if typeof(Tooltip) == "string" or typeof(DisabledTooltip) == "string" then
+                DataTable.TooltipTable = Library:AddTooltip(Tooltip :: any, DisabledTooltip :: any, Holder)
+                DataTable.TooltipTable.Disabled = DataTable.Disabled
+            end
+        end
+
+        function DataTable:Destroy()
+            if DataTable.Destroyed then
+                return
+            end
+            DataTable.Destroyed = true
+
+            for _, Entry in Entries do
+                DestroyEntry(Entry)
+            end
+            table.clear(Entries)
+
+            for _, Connection in DataTable.Connections do
+                Connection:Disconnect()
+            end
+
+            if DataTable.TooltipTable then
+                DataTable.TooltipTable:Destroy()
+                DataTable.TooltipTable = nil
+            end
+
+            if Holder then
+                Holder:Destroy()
+            end
+
+            RemoveFromParentList(Groupbox, "Elements", DataTable)
+            if not Groupbox.Destroyed then
+                Groupbox:Resize()
+            end
+            if Idx and Options[Idx] == DataTable then
+                Options[Idx] = nil
+            end
+        end
+
+        DataTable.Columns = NormalizeColumns(Info.Columns)
+        ComputeActionWidth()
+        ComputeGeometry()
+        BuildHeader()
+        DataTable:SetRows(Info.Rows or Info.Values or {})
+        DataTable:SetDisabled(DataTable.Disabled)
+
+        DataTable.Holder = Holder
+        DataTable.HeaderLine = HeaderLine
+        table.insert(Groupbox.Elements, DataTable)
+
+        if Idx then
+            Options[Idx] = DataTable
+        end
+
+        return DataTable
+    end
+
+    Funcs.AddDataTable = Funcs.AddTable
+
+    --// Interactive card list: each row has title + summary, an On/Off switch, reorder (arrows + drag),
+    --// Edit and Delete. Value is the ordered array of item tables ({ Title, Summary, Enabled, ... }).
+    function Funcs:AddRuleList(Idx, Info)
+        if self.Destroyed then return nil end
+
+        if typeof(Idx) == "table" and Info == nil then
+            Info = Idx
+            Idx = nil
+        end
+        Info = if typeof(Info) == "table" then Info else {}
+
+        local Groupbox = self
+        local Container = Groupbox.Container
+
+        local RuleList = {
+            Connections = {},
+            Destroyed = false,
+
+            Text = Info.Text,
+            Description = Info.Description,
+            Value = {},
+            MaxRows = math.max(tonumber(Info.MaxRows) or 5, 1),
+            Placeholder = tostring(Info.Placeholder or Info.EmptyText or "No rules yet"),
+
+            Toggleable = Info.Toggleable ~= false,
+            Reorderable = Info.Reorderable ~= false,
+            Draggable = Info.Draggable ~= false,
+            Deletable = Info.Deletable ~= false,
+            ConfirmDelete = Info.ConfirmDelete ~= false,
+
+            Tooltip = Info.Tooltip,
+            DisabledTooltip = Info.DisabledTooltip,
+            TooltipTable = nil,
+
+            Callback = if typeof(Info.Callback) == "function" then Info.Callback else function() end,
+            Changed = if typeof(Info.Changed) == "function" then Info.Changed else function() end,
+            OnEdit = Info.OnEdit,
+            OnDelete = Info.OnDelete,
+            OnToggle = Info.OnToggle,
+            FormatTitle = Info.FormatTitle,
+            FormatSummary = Info.FormatSummary,
+
+            Dragging = false,
+            Disabled = Info.Disabled == true,
+            Visible = Info.Visible ~= false,
+
+            Type = "RuleList",
+        }
+
+        local RowHeight = 40
+        local RowGap = 4
+        local RowPitch = RowHeight + RowGap
+        local BoxPad = 4
+        local SlideTweenInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        local ConfirmWindow = 2.5
+
+        local HasText = typeof(Info.Text) == "string" and Info.Text ~= ""
+        local HasDesc = typeof(Info.Description) == "string" and Info.Description ~= ""
+        local function GetTitleHeight(): number
+            return (if HasText then 16 else 0) + (if HasDesc then 14 else 0) + (if HasText or HasDesc then 4 else 0)
+        end
+
+        local Holder = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, GetTitleHeight() + RowHeight + BoxPad * 2),
+            Visible = RuleList.Visible,
+            Parent = Container,
+        })
+
+        local Label = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "FontMedium",
+            Size = UDim2.new(1, 0, 0, 14),
+            Text = Info.Text or "",
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = HasText,
+            Parent = Holder,
+        })
+
+        local DescLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "Font",
+            Position = UDim2.fromOffset(0, if HasText then 15 else 0),
+            Size = UDim2.new(1, 0, 0, 13),
+            Text = Info.Description or "",
+            TextColor3 = "MutedFontColor",
+            TextSize = 11,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = HasDesc,
+            Parent = Holder,
+        })
+
+        local Box = New("ScrollingFrame", {
+            AnchorPoint = Vector2.new(0, 1),
+            BackgroundColor3 = "MainColor",
+            CanvasSize = UDim2.fromOffset(0, 0),
+            ClipsDescendants = true,
+            Position = UDim2.fromScale(0, 1),
+            ScrollBarImageColor3 = "FontColor",
+            ScrollBarImageTransparency = 0.6,
+            ScrollBarThickness = 2,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            Size = UDim2.new(1, 0, 0, RowHeight + BoxPad * 2),
+            Parent = Holder,
+        })
+        New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = Box,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                Parent = Box,
+            })
+        )
+
+        local ItemsFrame = New("Frame", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(BoxPad, BoxPad),
+            Size = UDim2.new(1, -(BoxPad * 2), 0, RowHeight),
+            Parent = Box,
+        })
+
+        local EmptyLabel = New("TextLabel", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, RowHeight),
+            Text = RuleList.Placeholder,
+            TextColor3 = "MutedFontColor",
+            TextSize = 12,
+            Visible = false,
+            Parent = ItemsFrame,
+        })
+
+        if typeof(Info.Tooltip) == "string" or typeof(Info.DisabledTooltip) == "string" then
+            RuleList.TooltipTable = Library:AddTooltip(Info.Tooltip, Info.DisabledTooltip, Holder)
+        end
+
+        local Rows = {}
+        local ActiveDragRow = nil
+
+        --// Right-side control strip, laid out right-to-left
+        local ControlSize = 20
+        local ControlGap = 3
+        local SwitchWidth, SwitchHeight = 26, 14
+
+        local function HasEdit(): boolean
+            return typeof(RuleList.OnEdit) == "function"
+        end
+
+        local function GetControlsWidth(): number
+            local Width = 4
+            if RuleList.Deletable then
+                Width += ControlSize + ControlGap
+            end
+            if HasEdit() then
+                Width += ControlSize + ControlGap
+            end
+            if RuleList.Reorderable then
+                Width += 16 + ControlGap
+            end
+            if RuleList.Toggleable then
+                Width += SwitchWidth + ControlGap + 2
+            end
+            return Width
+        end
+
+        local function NormalizeItem(Item: any): any
+            if typeof(Item) ~= "table" then
+                Item = { Title = tostring(Item) }
+            end
+            if Item.Enabled == nil then
+                Item.Enabled = true
+            end
+            return Item
+        end
+
+        local function GetTitle(Item: any): string
+            if typeof(RuleList.FormatTitle) == "function" then
+                local Result = Library:SafeCallback(RuleList.FormatTitle, Item)
+                if Result ~= nil then
+                    return tostring(Result)
+                end
+            end
+            return tostring(Item.Title or Item.Name or Item.Text or "Untitled")
+        end
+
+        local function GetSummary(Item: any): string
+            if typeof(RuleList.FormatSummary) == "function" then
+                local Result = Library:SafeCallback(RuleList.FormatSummary, Item)
+                if Result ~= nil then
+                    return tostring(Result)
+                end
+            end
+            local Summary = Item.Summary or Item.Description or Item.Subtitle
+            return if Summary ~= nil then tostring(Summary) else ""
+        end
+
+        local function SnapshotValue(): { any }
+            local Snapshot = table.create(#Rows)
+            for Index, Row in Rows do
+                Snapshot[Index] = Row.Item
+            end
+            return Snapshot
+        end
+
+        local function SyncValue()
+            RuleList.Value = SnapshotValue()
+        end
+
+        function RuleList:RunChanged()
+            local Snapshot = SnapshotValue()
+            Library:SafeCallback(RuleList.Callback, Snapshot)
+            Library:SafeCallback(RuleList.Changed, Snapshot)
+        end
+
+        function RuleList:OnChanged(Func)
+            RuleList.Changed = Func
+            return RuleList
+        end
+
+        local function UpdateBoxHeight()
+            local Count = #Rows
+            local VisibleRows = math.clamp(Count, 1, RuleList.MaxRows)
+            local VisibleHeight = VisibleRows * RowPitch - RowGap + BoxPad * 2
+            local ContentHeight = math.max(Count, 1) * RowPitch - RowGap
+            local NeedsScroll = Count > RuleList.MaxRows
+
+            Box.Size = UDim2.new(1, 0, 0, VisibleHeight)
+            Box.CanvasSize = UDim2.fromOffset(0, ContentHeight + BoxPad * 2)
+            ItemsFrame.Size = UDim2.new(1, -(BoxPad * 2 + (if NeedsScroll then 4 else 0)), 0, ContentHeight)
+            Holder.Size = UDim2.new(1, 0, 0, GetTitleHeight() + VisibleHeight)
+            EmptyLabel.Visible = Count == 0
+            Groupbox:Resize()
+        end
+
+        local function PaintSwitch(Row, Animate: boolean?)
+            if not Row.Track then
+                return
+            end
+
+            local On = Row.Item.Enabled == true
+            local TrackKey = if On then "AccentColor" else "OutlineColor"
+            local KnobKey = if On then "BackgroundColor" else "MutedFontColor"
+            local KnobPos = UDim2.new(0, if On then SwitchWidth - SwitchHeight + 2 else 2, 0.5, 0)
+
+            if Library.Registry[Row.Track] then
+                Library.Registry[Row.Track].BackgroundColor3 = TrackKey
+            end
+            if Library.Registry[Row.Knob] then
+                Library.Registry[Row.Knob].BackgroundColor3 = KnobKey
+            end
+
+            local TrackColor = GetSchemeValue(TrackKey)
+            local KnobColor = GetSchemeValue(KnobKey)
+            if Animate then
+                TweenService:Create(Row.Track, Library.TweenInfo, { BackgroundColor3 = TrackColor }):Play()
+                TweenService:Create(Row.Knob, Library.TweenInfo, { BackgroundColor3 = KnobColor, Position = KnobPos }):Play()
+            else
+                Row.Track.BackgroundColor3 = TrackColor
+                Row.Knob.BackgroundColor3 = KnobColor
+                Row.Knob.Position = KnobPos
+            end
+        end
+
+        local function StyleRow(Row, Hovered: boolean?, Dragging: boolean?)
+            if not Row or not Row.Frame or not Row.Frame.Parent then
+                return
+            end
+
+            local Disabled = RuleList.Disabled
+            local Off = Row.Item.Enabled ~= true
+            local BgColor = if Dragging
+                then GetSchemeValue("HoverColor")
+                elseif Hovered and not Disabled then Library:GetBetterColor(Library.Scheme.BackgroundColor, 6)
+                else Library.Scheme.BackgroundColor
+            local StrokeColor = if Dragging
+                then Library.Scheme.AccentColor
+                elseif Hovered and not Disabled then Library:GetLighterColor(Library.Scheme.OutlineColor)
+                else Library.Scheme.OutlineColor
+            local StrokeAlpha = if Dragging then 0 elseif Hovered and not Disabled then 0.2 else 0.45
+
+            TweenService:Create(Row.Frame, Library.HoverTweenInfo, { BackgroundColor3 = BgColor }):Play()
+            TweenService:Create(Row.Stroke, Library.HoverTweenInfo, {
+                Color = StrokeColor,
+                Transparency = StrokeAlpha,
+            }):Play()
+
+            Row.TitleLabel.TextTransparency = if Disabled then 0.7 elseif Off then 0.45 else 0
+            Row.SummaryLabel.TextTransparency = if Disabled then 0.75 elseif Off then 0.4 else 0
+            if Row.Track then
+                Row.Track.BackgroundTransparency = if Disabled then 0.6 else 0
+                Row.Knob.BackgroundTransparency = if Disabled then 0.6 else 0
+            end
+            if Row.GripIcon then
+                SetIconProperties(Row.GripIcon, {
+                    ImageTransparency = if Disabled then 0.8 elseif Dragging then 0 elseif Hovered then 0.15 else 0.45,
+                })
+            end
+        end
+
+        local function SyncRowState()
+            local Count = #Rows
+            for Index, Row in Rows do
+                Row.Index = Index
+                if Row.UpIcon then
+                    SetIconProperties(Row.UpIcon, {
+                        ImageTransparency = if not RuleList.Disabled and Index > 1 then 0.2 else 0.78,
+                    })
+                end
+                if Row.DownIcon then
+                    SetIconProperties(Row.DownIcon, {
+                        ImageTransparency = if not RuleList.Disabled and Index < Count then 0.2 else 0.78,
+                    })
+                end
+            end
+        end
+
+        local function LayoutRows(Animate: boolean?, SkipRow: any?)
+            for Index, Row in Rows do
+                if Row == SkipRow then
+                    continue
+                end
+
+                local TargetPos = UDim2.fromOffset(0, (Index - 1) * RowPitch)
+                StopTween(Row.SlideTween, true)
+                Row.SlideTween = nil
+
+                if Animate then
+                    local Tween = TweenService:Create(Row.Frame, SlideTweenInfo, { Position = TargetPos })
+                    Row.SlideTween = Tween
+                    Tween:Play()
+                else
+                    Row.Frame.Position = TargetPos
+                end
+            end
+            SyncRowState()
+        end
+
+        local function MoveRow(FromIndex: number, ToIndex: number, Animate: boolean?, SkipRow: any?): boolean
+            if FromIndex == ToIndex or FromIndex < 1 or FromIndex > #Rows or ToIndex < 1 or ToIndex > #Rows then
+                return false
+            end
+
+            local Row = table.remove(Rows, FromIndex)
+            table.insert(Rows, ToIndex, Row)
+            SyncValue()
+            LayoutRows(Animate, SkipRow)
+            return true
+        end
+
+        local function RefreshRowText(Row)
+            local Summary = GetSummary(Row.Item)
+            local HasSummary = Summary ~= ""
+
+            Row.TitleLabel.Text = GetTitle(Row.Item)
+            Row.SummaryLabel.Text = Summary
+            Row.SummaryLabel.Visible = HasSummary
+            Row.TitleLabel.Position = UDim2.fromOffset(Row.TextX, if HasSummary then 5 else 0)
+            Row.TitleLabel.Size = UDim2.new(1, -(Row.TextX + Row.RightPad), if HasSummary then 0 else 1, if HasSummary then 15 else 0)
+        end
+
+        local function ResetDeleteConfirm(Row)
+            Row.PendingDelete = false
+            if Row.DeleteButton then
+                TweenService:Create(Row.DeleteButton, Library.HoverTweenInfo, { BackgroundTransparency = 1 }):Play()
+            end
+            if Row.DeleteIcon then
+                SetIconProperties(Row.DeleteIcon, { ImageColor3 = "FontColor", ImageTransparency = 0.2 })
+            end
+        end
+
+        local ClearRows
+
+        local function RemoveRowAt(Index: number, Notify: boolean?)
+            local Row = Rows[Index]
+            if not Row then
+                return nil
+            end
+
+            table.remove(Rows, Index)
+            for _, Conn in Row.Connections do
+                Conn:Disconnect()
+            end
+            StopTween(Row.SlideTween, true)
+            Row.Frame:Destroy()
+
+            SyncValue()
+            LayoutRows(true)
+            UpdateBoxHeight()
+
+            if Notify then
+                Library:SafeCallback(RuleList.OnDelete, Row.Item, Index)
+                RuleList:RunChanged()
+            end
+
+            return Row.Item
+        end
+
+        local function BeginDrag(Row, Input: InputObject)
+            if RuleList.Disabled or RuleList.Destroyed or RuleList.Dragging or #Rows <= 1 then
+                return
+            end
+
+            RuleList.Dragging = true
+            ActiveDragRow = Row
+
+            local StartIndex = Row.Index
+            local IsTouch = Input.UserInputType == Enum.UserInputType.Touch
+            local StartPointerY = if IsTouch then Input.Position.Y else Mouse.Y
+            local GrabOffsetY = StartPointerY - Row.Frame.AbsolutePosition.Y
+
+            --// Keep the page and parent scrolling frames still while dragging a card
+            local LockedScrollers = {}
+            local function LockScroller(Scroller)
+                if Scroller and Scroller:IsA("ScrollingFrame") and Scroller.ScrollingEnabled then
+                    Scroller.ScrollingEnabled = false
+                    table.insert(LockedScrollers, Scroller)
+                end
+            end
+
+            LockScroller(Box)
+            if Library.ActiveTab and Library.ActiveTab.Sides then
+                for _, Side in Library.ActiveTab.Sides do
+                    LockScroller(Side)
+                end
+            end
+            LockScroller(Container)
+
+            StopTween(Row.SlideTween, true)
+            Row.SlideTween = nil
+            Row.Frame.ZIndex = 10
+            StyleRow(Row, true, true)
+
+            local MaxY = math.max((#Rows - 1) * RowPitch, 0)
+            local EdgeZone = 24
+            local ScrollSpeed = 200
+
+            while IsDragInput(Input) and not RuleList.Destroyed and not Library.Unloaded and not RuleList.Disabled do
+                local DeltaTime = RunService.RenderStepped:Wait()
+                if not Row.Frame.Parent then
+                    break
+                end
+
+                local Scale = Library.DPIScale
+                local PointerY = if IsTouch then Input.Position.Y else Mouse.Y
+                local BoxTop = Box.AbsolutePosition.Y
+                local BoxBottom = BoxTop + Box.AbsoluteSize.Y
+
+                --// Auto-scroll when holding a dragged card near the top or bottom edge
+                if #Rows > RuleList.MaxRows then
+                    local MaxCanvasY = math.max(Box.AbsoluteCanvasSize.Y - Box.AbsoluteWindowSize.Y, 0)
+                    if PointerY < BoxTop + EdgeZone then
+                        local Factor = math.clamp((BoxTop + EdgeZone - PointerY) / EdgeZone, 0, 1)
+                        Box.CanvasPosition = Vector2.new(0, math.clamp(Box.CanvasPosition.Y - ScrollSpeed * Factor * DeltaTime, 0, MaxCanvasY))
+                    elseif PointerY > BoxBottom - EdgeZone then
+                        local Factor = math.clamp((PointerY - (BoxBottom - EdgeZone)) / EdgeZone, 0, 1)
+                        Box.CanvasPosition = Vector2.new(0, math.clamp(Box.CanvasPosition.Y + ScrollSpeed * Factor * DeltaTime, 0, MaxCanvasY))
+                    end
+                end
+
+                --// Pointer math happens in screen pixels; row offsets are in unscaled UI units
+                local LocalY = math.clamp(
+                    (PointerY - BoxTop + Box.CanvasPosition.Y - GrabOffsetY) / Scale - BoxPad,
+                    0,
+                    MaxY
+                )
+                Row.Frame.Position = UDim2.fromOffset(0, LocalY)
+
+                local TargetIndex = math.clamp(math.floor((LocalY + RowHeight * 0.5) / RowPitch) + 1, 1, #Rows)
+                if TargetIndex ~= Row.Index then
+                    MoveRow(Row.Index, TargetIndex, true, Row)
+                end
+            end
+
+            for _, Scroller in LockedScrollers do
+                if Scroller.Parent then
+                    Scroller.ScrollingEnabled = true
+                end
+            end
+
+            RuleList.Dragging = false
+            ActiveDragRow = nil
+
+            if Row.Frame and Row.Frame.Parent then
+                Row.Frame.ZIndex = 1
+                LayoutRows(true)
+                StyleRow(Row, Row.Hovered, false)
+            end
+
+            if Row.Index ~= StartIndex and not RuleList.Destroyed and not Library.Unloaded then
+                RuleList:RunChanged()
+            end
+        end
+
+        local function MakeIconButton(Parent: GuiObject, IconName: string, Position: UDim2, Size: number)
+            local Button = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                AutoButtonColor = false,
+                BackgroundColor3 = "HoverColor",
+                BackgroundTransparency = 1,
+                Position = Position,
+                Size = UDim2.fromOffset(Size, Size),
+                Text = "",
+                ZIndex = 3,
+                Parent = Parent,
+            })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, 4),
+                Parent = Button,
+            })
+            local IconObj = Library:CreateIcon(Library:GetIcon(IconName), {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                BackgroundTransparency = 1,
+                ImageColor3 = "FontColor",
+                ImageTransparency = 0.2,
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(12, 12),
+                ZIndex = 3,
+                Parent = Button,
+            })
+            return Button, IconObj
+        end
+
+        local function CreateRow(Item: any)
+            local ControlsWidth = GetControlsWidth()
+            local ShowGrip = RuleList.Reorderable and RuleList.Draggable
+
+            local Frame = New("Frame", {
+                BackgroundColor3 = "BackgroundColor",
+                Size = UDim2.new(1, 0, 0, RowHeight),
+                ZIndex = 1,
+                Parent = ItemsFrame,
+            })
+            local Stroke = New("UIStroke", {
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                Color = "OutlineColor",
+                Transparency = 0.45,
+                Parent = Frame,
+            })
+            table.insert(
+                Library.Corners,
+                New("UICorner", {
+                    CornerRadius = UDim.new(0, math.max(Library.CornerRadius / 2, 3)),
+                    Parent = Frame,
+                })
+            )
+
+            local Row = {
+                Item = Item,
+                Frame = Frame,
+                Stroke = Stroke,
+                Connections = {},
+                Index = 0,
+                Hovered = false,
+                SlideTween = nil,
+                PendingDelete = false,
+                ConfirmToken = 0,
+                TextX = if ShowGrip then 22 else 9,
+                RightPad = ControlsWidth,
+                GripIcon = nil,
+                TitleLabel = nil :: any,
+                SummaryLabel = nil :: any,
+                Track = nil,
+                Knob = nil,
+                UpIcon = nil,
+                DownIcon = nil,
+                DeleteButton = nil,
+                DeleteIcon = nil,
+            }
+
+            local GripHit = nil
+            if ShowGrip then
+                --// Left grip: on touch only this starts a drag so swipes still scroll the list
+                GripHit = New("TextButton", {
+                    AutoButtonColor = false,
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromOffset(2, 0),
+                    Size = UDim2.new(0, 18, 1, 0),
+                    Text = "",
+                    ZIndex = 2,
+                    Parent = Frame,
+                })
+                Row.GripIcon = Library:CreateIcon(Library:GetIcon("grip-vertical"), {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    BackgroundTransparency = 1,
+                    ImageColor3 = "MutedFontColor",
+                    ImageTransparency = 0.45,
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(12, 12),
+                    ZIndex = 2,
+                    Parent = GripHit,
+                })
+            end
+
+            Row.TitleLabel = New("TextLabel", {
+                BackgroundTransparency = 1,
+                FontFace = "FontMedium",
+                Text = "",
+                TextColor3 = "FontColor",
+                TextSize = 12,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 2,
+                Parent = Frame,
+            })
+            Row.SummaryLabel = New("TextLabel", {
+                BackgroundTransparency = 1,
+                FontFace = "Font",
+                Position = UDim2.fromOffset(Row.TextX, 21),
+                Size = UDim2.new(1, -(Row.TextX + ControlsWidth), 0, 13),
+                Text = "",
+                TextColor3 = "MutedFontColor",
+                TextSize = 11,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 2,
+                Parent = Frame,
+            })
+            RefreshRowText(Row)
+
+            --// Controls, right to left: Delete, Edit, Up/Down, Switch
+            local RightX = -4
+
+            if RuleList.Deletable then
+                local Button, IconObj = MakeIconButton(Frame, "trash-2", UDim2.new(1, RightX, 0.5, 0), ControlSize)
+                Row.DeleteButton = Button
+                Row.DeleteIcon = IconObj
+                RightX -= ControlSize + ControlGap
+
+                table.insert(Row.Connections, Button.MouseEnter:Connect(function()
+                    if RuleList.Disabled or Row.PendingDelete then return end
+                    TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 0.4 }):Play()
+                end))
+                table.insert(Row.Connections, Button.MouseLeave:Connect(function()
+                    if Row.PendingDelete then return end
+                    TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 1 }):Play()
+                end))
+                table.insert(Row.Connections, Button.MouseButton1Click:Connect(function()
+                    if RuleList.Disabled or RuleList.Dragging or RuleList.Destroyed then return end
+
+                    if RuleList.ConfirmDelete and not Row.PendingDelete then
+                        --// First click arms the delete; a second click within the window confirms it
+                        Row.PendingDelete = true
+                        Row.ConfirmToken += 1
+                        local Token = Row.ConfirmToken
+                        SetIconProperties(IconObj, { ImageColor3 = "RedColor", ImageTransparency = 0 })
+                        TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 0.4 }):Play()
+
+                        task.delay(ConfirmWindow, function()
+                            if Row.PendingDelete and Row.ConfirmToken == Token and Row.Frame.Parent then
+                                ResetDeleteConfirm(Row)
+                            end
+                        end)
+                        return
+                    end
+
+                    local Index = table.find(Rows, Row)
+                    if Index then
+                        RemoveRowAt(Index, true)
+                    end
+                end))
+            end
+
+            if HasEdit() then
+                local Button = MakeIconButton(Frame, "pencil", UDim2.new(1, RightX, 0.5, 0), ControlSize)
+                RightX -= ControlSize + ControlGap
+
+                table.insert(Row.Connections, Button.MouseEnter:Connect(function()
+                    if RuleList.Disabled then return end
+                    TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 0.4 }):Play()
+                end))
+                table.insert(Row.Connections, Button.MouseLeave:Connect(function()
+                    TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 1 }):Play()
+                end))
+                table.insert(Row.Connections, Button.MouseButton1Click:Connect(function()
+                    if RuleList.Disabled or RuleList.Dragging or RuleList.Destroyed then return end
+                    Library:SafeCallback(RuleList.OnEdit, Row.Item, Row.Index)
+                end))
+            end
+
+            if RuleList.Reorderable then
+                local function MakeArrow(IconName: string, OffsetY: number, Delta: number)
+                    local Button, IconObj = MakeIconButton(Frame, IconName, UDim2.new(1, RightX, 0.5, OffsetY), 16)
+
+                    table.insert(Row.Connections, Button.MouseEnter:Connect(function()
+                        if RuleList.Disabled then return end
+                        if (Delta < 0 and Row.Index <= 1) or (Delta > 0 and Row.Index >= #Rows) then return end
+                        TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 0.4 }):Play()
+                    end))
+                    table.insert(Row.Connections, Button.MouseLeave:Connect(function()
+                        TweenService:Create(Button, Library.HoverTweenInfo, { BackgroundTransparency = 1 }):Play()
+                    end))
+                    table.insert(Row.Connections, Button.MouseButton1Click:Connect(function()
+                        if RuleList.Disabled or RuleList.Dragging or RuleList.Destroyed then return end
+                        if MoveRow(Row.Index, Row.Index + Delta, true) then
+                            RuleList:RunChanged()
+                        end
+                    end))
+
+                    return IconObj
+                end
+
+                Row.UpIcon = MakeArrow("chevron-up", -9, -1)
+                Row.DownIcon = MakeArrow("chevron-down", 9, 1)
+                RightX -= 16 + ControlGap
+            end
+
+            if RuleList.Toggleable then
+                local SwitchHit = New("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    AutoButtonColor = false,
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(1, RightX, 0.5, 0),
+                    Size = UDim2.fromOffset(SwitchWidth + 4, RowHeight - 8),
+                    Text = "",
+                    ZIndex = 3,
+                    Parent = Frame,
+                })
+                local Track = New("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    BackgroundColor3 = "OutlineColor",
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(SwitchWidth, SwitchHeight),
+                    ZIndex = 3,
+                    Parent = SwitchHit,
+                })
+                New("UICorner", {
+                    CornerRadius = UDim.new(1, 0),
+                    Parent = Track,
+                })
+                local Knob = New("Frame", {
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    BackgroundColor3 = "MutedFontColor",
+                    Position = UDim2.new(0, 2, 0.5, 0),
+                    Size = UDim2.fromOffset(SwitchHeight - 4, SwitchHeight - 4),
+                    ZIndex = 3,
+                    Parent = Track,
+                })
+                New("UICorner", {
+                    CornerRadius = UDim.new(1, 0),
+                    Parent = Knob,
+                })
+                Row.Track = Track
+                Row.Knob = Knob
+                PaintSwitch(Row, false)
+
+                table.insert(Row.Connections, SwitchHit.MouseButton1Click:Connect(function()
+                    if RuleList.Disabled or RuleList.Dragging or RuleList.Destroyed then return end
+                    RuleList:SetEnabled(Row.Index, not Row.Item.Enabled)
+                end))
+            end
+
+            --// Hover & drag bindings
+            table.insert(Row.Connections, Frame.MouseEnter:Connect(function()
+                Row.Hovered = true
+                if not RuleList.Dragging then
+                    StyleRow(Row, true, false)
+                end
+            end))
+            table.insert(Row.Connections, Frame.MouseLeave:Connect(function()
+                Row.Hovered = false
+                if not RuleList.Dragging then
+                    StyleRow(Row, false, false)
+                end
+            end))
+
+            if ShowGrip then
+                table.insert(Row.Connections, (GripHit :: TextButton).InputBegan:Connect(function(Input: InputObject)
+                    if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+                        task.spawn(BeginDrag, Row, Input)
+                    end
+                end))
+                --// Mouse can also drag from the card body, but never from the control strip
+                table.insert(Row.Connections, Frame.InputBegan:Connect(function(Input: InputObject)
+                    if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+                        return
+                    end
+                    local ControlsLeft = Frame.AbsolutePosition.X + Frame.AbsoluteSize.X - Row.RightPad * Library.DPIScale
+                    if Input.Position.X >= ControlsLeft then
+                        return
+                    end
+                    task.spawn(BeginDrag, Row, Input)
+                end))
+            end
+
+            return Row
+        end
+
+        ClearRows = function()
+            for _, Row in Rows do
+                for _, Conn in Row.Connections do
+                    Conn:Disconnect()
+                end
+                StopTween(Row.SlideTween, true)
+                if Row.Frame then
+                    Row.Frame:Destroy()
+                end
+            end
+            table.clear(Rows)
+        end
+
+        local function BuildRows(Items: { any })
+            ClearRows()
+            for _, Item in Items do
+                table.insert(Rows, CreateRow(Item))
+            end
+
+            SyncValue()
+            LayoutRows(false)
+            UpdateBoxHeight()
+            RuleList:Display()
+        end
+
+        local function ResolveIndex(IndexOrItem: any): number?
+            if typeof(IndexOrItem) == "number" then
+                return if Rows[IndexOrItem] then IndexOrItem else nil
+            end
+            for Index, Row in Rows do
+                if Row.Item == IndexOrItem then
+                    return Index
+                end
+            end
+            return nil
+        end
+
+        function RuleList:Display()
+            if Library.Unloaded then
+                return
+            end
+
+            for _, Row in Rows do
+                StyleRow(Row, Row.Hovered, Row == ActiveDragRow)
+            end
+            SyncRowState()
+        end
+
+        function RuleList:UpdateColors()
+            for _, Row in Rows do
+                PaintSwitch(Row, false)
+            end
+            RuleList:Display()
+        end
+
+        function RuleList:Get(): { any }
+            return SnapshotValue()
+        end
+        RuleList.GetItems = RuleList.Get
+
+        function RuleList:GetItem(Index: number): any
+            local Row = Rows[Index]
+            return Row and Row.Item
+        end
+
+        function RuleList:SetValue(Items: { any }, SkipCallback: boolean?)
+            local Normalized = {}
+            if typeof(Items) == "table" then
+                for _, Item in Items do
+                    table.insert(Normalized, NormalizeItem(Item))
+                end
+            end
+
+            local Canvas = Box.CanvasPosition
+            BuildRows(Normalized)
+            Box.CanvasPosition = Canvas
+
+            if not SkipCallback then
+                RuleList:RunChanged()
+            end
+        end
+        RuleList.Set = RuleList.SetValue
+        RuleList.SetItems = RuleList.SetValue
+        RuleList.SetValues = RuleList.SetValue
+
+        function RuleList:AddItem(Item: any, Position: number?, SkipCallback: boolean?)
+            if Item == nil then
+                return nil
+            end
+
+            Item = NormalizeItem(Item)
+            local Index = if typeof(Position) == "number" then math.clamp(math.floor(Position), 1, #Rows + 1) else #Rows + 1
+            local Row = CreateRow(Item)
+            Row.Frame.Position = UDim2.fromOffset(0, (Index - 1) * RowPitch)
+            table.insert(Rows, Index, Row)
+
+            SyncValue()
+            LayoutRows(true)
+            UpdateBoxHeight()
+            RuleList:Display()
+
+            if Index == #Rows and #Rows > RuleList.MaxRows then
+                task.defer(function()
+                    if RuleList.Destroyed then return end
+                    Box.CanvasPosition = Vector2.new(0, math.max(Box.AbsoluteCanvasSize.Y - Box.AbsoluteWindowSize.Y, 0))
+                end)
+            end
+
+            if not SkipCallback then
+                RuleList:RunChanged()
+            end
+            return Item
+        end
+        RuleList.Add = RuleList.AddItem
+
+        function RuleList:RemoveItem(IndexOrItem: any, SkipCallback: boolean?)
+            local Index = ResolveIndex(IndexOrItem)
+            if not Index then
+                return nil
+            end
+
+            local Removed = RemoveRowAt(Index, false)
+            if not SkipCallback then
+                RuleList:RunChanged()
+            end
+            return Removed
+        end
+        RuleList.Remove = RuleList.RemoveItem
+
+        --// Merge fields into an item (or replace it with a new table) and redraw that card
+        function RuleList:UpdateItem(IndexOrItem: any, Patch: any, SkipCallback: boolean?)
+            local Index = ResolveIndex(IndexOrItem)
+            if not Index then
+                return nil
+            end
+
+            local Row = Rows[Index]
+            if typeof(Patch) == "table" and Patch ~= Row.Item then
+                for Key, Value in Patch do
+                    Row.Item[Key] = Value
+                end
+            end
+            NormalizeItem(Row.Item)
+
+            RefreshRowText(Row)
+            PaintSwitch(Row, true)
+            StyleRow(Row, Row.Hovered, Row == ActiveDragRow)
+
+            if not SkipCallback then
+                RuleList:RunChanged()
+            end
+            return Row.Item
+        end
+
+        --// Redraw cards after mutating item tables directly (e.g. from OnEdit)
+        function RuleList:RefreshItems()
+            for _, Row in Rows do
+                NormalizeItem(Row.Item)
+                RefreshRowText(Row)
+                PaintSwitch(Row, false)
+            end
+            RuleList:Display()
+        end
+
+        function RuleList:MoveItem(IndexOrItem: any, ToIndex: number, SkipCallback: boolean?)
+            local Index = ResolveIndex(IndexOrItem)
+            if not Index or typeof(ToIndex) ~= "number" then
+                return false
+            end
+
+            local Moved = MoveRow(Index, math.clamp(math.floor(ToIndex), 1, #Rows), true)
+            if Moved and not SkipCallback then
+                RuleList:RunChanged()
+            end
+            return Moved
+        end
+
+        function RuleList:SetEnabled(IndexOrItem: any, Enabled: boolean, SkipCallback: boolean?)
+            local Index = ResolveIndex(IndexOrItem)
+            if not Index then
+                return
+            end
+
+            local Row = Rows[Index]
+            Enabled = Enabled == true
+            if Row.Item.Enabled == Enabled then
+                return
+            end
+
+            Row.Item.Enabled = Enabled
+            PaintSwitch(Row, true)
+            StyleRow(Row, Row.Hovered, false)
+
+            if not SkipCallback then
+                Library:SafeCallback(RuleList.OnToggle, Row.Item, Index, Enabled)
+                RuleList:RunChanged()
+            end
+        end
+
+        function RuleList:Clear(SkipCallback: boolean?)
+            RuleList:SetValue({}, SkipCallback)
+        end
+
+        function RuleList:SetDisabled(Disabled: boolean)
+            RuleList.Disabled = Disabled == true
+            Box.ScrollingEnabled = not RuleList.Disabled
+            Label.TextTransparency = if RuleList.Disabled then 0.8 else 0
+            DescLabel.TextTransparency = if RuleList.Disabled then 0.8 else 0
+            if RuleList.TooltipTable then
+                RuleList.TooltipTable.Disabled = RuleList.Disabled
+            end
+            if RuleList.Disabled then
+                for _, Row in Rows do
+                    if Row.PendingDelete then
+                        ResetDeleteConfirm(Row)
+                    end
+                end
+            end
+            RuleList:Display()
+        end
+
+        function RuleList:SetVisible(Visible: boolean)
+            RuleList.Visible = Visible == true
+            Holder.Visible = RuleList.Visible
+            Groupbox:Resize()
+        end
+
+        function RuleList:SetText(Text: string?)
+            RuleList.Text = Text
+            HasText = typeof(Text) == "string" and Text ~= ""
+            Label.Text = Text or ""
+            Label.Visible = HasText
+            DescLabel.Position = UDim2.fromOffset(0, if HasText then 15 else 0)
+            UpdateBoxHeight()
+        end
+
+        function RuleList:SetDescription(Description: string?)
+            RuleList.Description = Description
+            HasDesc = typeof(Description) == "string" and Description ~= ""
+            DescLabel.Text = Description or ""
+            DescLabel.Visible = HasDesc
+            UpdateBoxHeight()
+        end
+
+        function RuleList:SetPlaceholder(Text: string)
+            RuleList.Placeholder = tostring(Text or "")
+            EmptyLabel.Text = RuleList.Placeholder
+        end
+
+        function RuleList:SetTooltip(Tooltip: string?, DisabledTooltip: string?)
+            RuleList.Tooltip = Tooltip
+            RuleList.DisabledTooltip = DisabledTooltip
+            if RuleList.TooltipTable then
+                RuleList.TooltipTable:Destroy()
+                RuleList.TooltipTable = nil
+            end
+            if typeof(Tooltip) == "string" or typeof(DisabledTooltip) == "string" then
+                RuleList.TooltipTable = Library:AddTooltip(Tooltip :: any, DisabledTooltip :: any, Holder)
+                RuleList.TooltipTable.Disabled = RuleList.Disabled
+            end
+        end
+
+        function RuleList:Destroy()
+            if RuleList.Destroyed then
+                return
+            end
+            RuleList.Destroyed = true
+            RuleList.Dragging = false
+            ActiveDragRow = nil
+            ClearRows()
+
+            for _, Connection in RuleList.Connections do
+                Connection:Disconnect()
+            end
+
+            if RuleList.TooltipTable then
+                RuleList.TooltipTable:Destroy()
+                RuleList.TooltipTable = nil
+            end
+
+            if Holder then
+                Holder:Destroy()
+            end
+
+            RemoveFromParentList(Groupbox, "Elements", RuleList)
+            if not Groupbox.Destroyed then
+                Groupbox:Resize()
+            end
+            if Idx ~= nil and Options[Idx] == RuleList then
+                Options[Idx] = nil
+            end
+        end
+
+        RuleList:SetValue(Info.Items or Info.Rules or Info.Values or {}, true)
+        RuleList:SetDisabled(RuleList.Disabled)
+
+        RuleList.Holder = Holder
+        table.insert(Groupbox.Elements, RuleList)
+
+        RuleList.Default = SnapshotValue()
+        if Idx ~= nil then
+            Options[Idx] = RuleList
+        end
+
+        return RuleList
+    end
+
+    Funcs.AddCardList = Funcs.AddRuleList
 
     function Funcs:AddViewport(Idx, Info)
         if self.Destroyed then return nil end

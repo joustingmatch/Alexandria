@@ -161,6 +161,53 @@ local ElementParser = {}; do
         end
     )
 
+    --// Card list items: keep only JSON-safe fields (strings, numbers, booleans, nested tables)
+    local function SanitizeForSave(Value: any, Depth: number): any
+        local ValueType = typeof(Value)
+        if ValueType == "string" or ValueType == "boolean" then
+            return Value
+        elseif ValueType == "number" then
+            return if Value == Value and Value ~= math.huge and Value ~= -math.huge then Value else nil
+        elseif ValueType == "table" and Depth < 8 then
+            local Copy = {}
+            for Key, Inner in Value do
+                local KeyType = typeof(Key)
+                if KeyType ~= "string" and KeyType ~= "number" then continue end
+
+                local Clean = SanitizeForSave(Inner, Depth + 1)
+                if Clean ~= nil then
+                    Copy[Key] = Clean
+                end
+            end
+            return Copy
+        end
+
+        return nil
+    end
+
+    CreateParser(
+        "RuleList", "Options",
+        function(Index: string, RuleList: any)
+            local Items = {}
+            if typeof(RuleList.Value) == "table" then
+                for _, Item in RuleList.Value do
+                    local Clean = SanitizeForSave(Item, 0)
+                    if typeof(Clean) == "table" then
+                        table.insert(Items, Clean)
+                    end
+                end
+            end
+
+            return { value = Items }
+        end,
+        function(Element: any?, Data: any)
+            if not Element then return end
+            if typeof(Data.value) ~= "table" then return end
+
+            Element:SetValue(Data.value)
+        end
+    )
+
     CreateParser(
         "ColorPicker", "Options",
         function(Index: string, ColorPicker: any)

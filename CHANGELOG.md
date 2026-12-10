@@ -1,3 +1,13 @@
+## 10.12.2026
+
+```diff
+[changes]
++ Added Groupbox:AddRuleList (alias AddCardList): cards with title + summary and inline On/Off switch, up/down + drag reorder, Edit and two-click Delete; saved by SaveManager
++ Added Groupbox:AddTable (alias AddDataTable): scrollable multi-column table with headers, row click, per-row action button, MaxEntries trimming and AutoScroll for live logs
++ Added Groupbox:AddCallout (alias AddAlert): compact Info / Success / Warning / Error tinted box that can sit anywhere inside a groupbox
++ Added Groupbox:AddSection (alias AddAccordion): collapsible header inside a groupbox; search opens sections that contain matches
+```
+
 ## 25.11.2026
 
 ```diff
