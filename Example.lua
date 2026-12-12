@@ -77,6 +77,7 @@ Combat:AddToggle("AutoParry", {
 	Text = "Auto Parry",
 	Default = true,
 	Tooltip = "Hover text works on almost every element",
+	Hint = "Hint adds an (i) badge after the label; hover it for this text",
 })
 
 -- Keybinds and color pickers chain onto checkboxes and labels

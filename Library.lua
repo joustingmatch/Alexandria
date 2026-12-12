@@ -4811,6 +4811,84 @@ function Library:AddTooltip(InfoStr: string, DisabledInfoStr: string, HoverInsta
     return TooltipTable
 end
 
+--// Hint: a small (i) badge drawn right after a label's text; hovering it shows the text as a tooltip.
+--// Parented beside the label (not inside it) so label list layouts, e.g. toggle addons, are untouched.
+function Library:AddHint(Label: TextLabel, Text: string)
+    local Badge = New("TextButton", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        AutoButtonColor = false,
+        BackgroundTransparency = 1,
+        FontFace = "FontMedium",
+        Size = UDim2.fromOffset(12, 12),
+        Text = "i",
+        TextColor3 = "FontColor",
+        TextSize = 9,
+        TextTransparency = 0.45,
+        ZIndex = Label.ZIndex + 1,
+        Parent = Label.Parent,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = Badge,
+    })
+    local Stroke = New("UIStroke", {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Color = "FontColor",
+        Thickness = 1,
+        Transparency = 0.6,
+        Parent = Badge,
+    })
+
+    local Hint = {
+        Text = Text,
+        Badge = Badge,
+        Connections = {},
+    }
+
+    local function Reposition()
+        local TextWidth = math.min(Label.TextBounds.X, Label.AbsoluteSize.X)
+        Badge.Position = Label.Position
+            + UDim2.new(0, TextWidth + 5, Label.Size.Y.Scale * 0.5, Label.Size.Y.Offset * 0.5)
+        Badge.Visible = Label.Visible and Label.Text ~= ""
+    end
+
+    table.insert(Hint.Connections, Label:GetPropertyChangedSignal("TextBounds"):Connect(Reposition))
+    table.insert(Hint.Connections, Label:GetPropertyChangedSignal("AbsoluteSize"):Connect(Reposition))
+    table.insert(Hint.Connections, Label:GetPropertyChangedSignal("Visible"):Connect(Reposition))
+    table.insert(Hint.Connections, Badge.MouseEnter:Connect(function()
+        TweenService:Create(Badge, Library.HoverTweenInfo, { TextTransparency = 0 }):Play()
+        TweenService:Create(Stroke, Library.HoverTweenInfo, { Transparency = 0.2 }):Play()
+    end))
+    table.insert(Hint.Connections, Badge.MouseLeave:Connect(function()
+        TweenService:Create(Badge, Library.HoverTweenInfo, { TextTransparency = 0.45 }):Play()
+        TweenService:Create(Stroke, Library.HoverTweenInfo, { Transparency = 0.6 }):Play()
+    end))
+    Reposition()
+
+    local TooltipTable = Library:AddTooltip(Text, nil :: any, Badge)
+
+    function Hint:SetText(NewText: string?)
+        TooltipTable:Destroy()
+        Hint.Text = NewText
+        if typeof(NewText) ~= "string" or NewText == "" then
+            Badge.Visible = false
+            return
+        end
+        TooltipTable = Library:AddTooltip(NewText, nil :: any, Badge)
+        Reposition()
+    end
+
+    function Hint:Destroy()
+        TooltipTable:Destroy()
+        for _, Connection in Hint.Connections do
+            Connection:Disconnect()
+        end
+        Badge:Destroy()
+    end
+
+    return Hint
+end
+
 function Library:OnUnload(Callback)
     table.insert(Library.UnloadSignals, Callback)
 end
@@ -8371,6 +8449,10 @@ do
             Toggle.TooltipTable.Disabled = Toggle.Disabled
         end
 
+        if typeof(Info.Hint) == "string" then
+            Toggle.Hint = Library:AddHint(Label, Info.Hint)
+        end
+
         if Toggle.Risky then
             Label.TextColor3 = Library.Scheme.RedColor
             Library.Registry[Label].TextColor3 = "RedColor"
@@ -8669,6 +8751,10 @@ do
         if typeof(Input.Tooltip) == "string" or typeof(Input.DisabledTooltip) == "string" then
             Input.TooltipTable = Library:AddTooltip(Input.Tooltip, Input.DisabledTooltip, Box)
             Input.TooltipTable.Disabled = Input.Disabled
+        end
+
+        if typeof(Info.Hint) == "string" then
+            Input.Hint = Library:AddHint(Label, Info.Hint)
         end
 
         Groupbox:Resize()
@@ -9284,6 +9370,10 @@ do
         if typeof(Slider.Tooltip) == "string" or typeof(Slider.DisabledTooltip) == "string" then
             Slider.TooltipTable = Library:AddTooltip(Slider.Tooltip, Slider.DisabledTooltip, Bar)
             Slider.TooltipTable.Disabled = Slider.Disabled
+        end
+
+        if typeof(Info.Hint) == "string" and SliderLabel then
+            Slider.Hint = Library:AddHint(SliderLabel, Info.Hint)
         end
 
         Slider:UpdateColors()
@@ -10510,6 +10600,10 @@ do
         if typeof(Dropdown.Tooltip) == "string" or typeof(Dropdown.DisabledTooltip) == "string" then
             Dropdown.TooltipTable = Library:AddTooltip(Dropdown.Tooltip, Dropdown.DisabledTooltip, DisplayContainer)
             Dropdown.TooltipTable.Disabled = Dropdown.Disabled
+        end
+
+        if typeof(Info.Hint) == "string" then
+            Dropdown.Hint = Library:AddHint(Label, Info.Hint)
         end
 
         Dropdown:UpdateColors()
