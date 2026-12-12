@@ -4814,16 +4814,18 @@ end
 --// Hint: a small (i) badge drawn right after a label's text; hovering it shows the text as a tooltip.
 --// Parented beside the label (not inside it) so label list layouts, e.g. toggle addons, are untouched.
 function Library:AddHint(Label: TextLabel, Text: string)
+    local InfoIcon = Library:GetIcon("info")
     local Badge = New("TextButton", {
         AnchorPoint = Vector2.new(0, 0.5),
         AutoButtonColor = false,
-        BackgroundTransparency = 1,
-        FontFace = "FontMedium",
-        Size = UDim2.fromOffset(12, 12),
-        Text = "i",
+        BackgroundColor3 = "FontColor",
+        BackgroundTransparency = if InfoIcon then 1 else 0.88,
+        FontFace = "FontBold",
+        Size = UDim2.fromOffset(14, 14),
+        Text = if InfoIcon then "" else "i",
         TextColor3 = "FontColor",
-        TextSize = 9,
-        TextTransparency = 0.45,
+        TextSize = 10,
+        TextTransparency = 0.4,
         ZIndex = Label.ZIndex + 1,
         Parent = Label.Parent,
     })
@@ -4831,13 +4833,30 @@ function Library:AddHint(Label: TextLabel, Text: string)
         CornerRadius = UDim.new(1, 0),
         Parent = Badge,
     })
-    local Stroke = New("UIStroke", {
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Color = "FontColor",
-        Thickness = 1,
-        Transparency = 0.6,
-        Parent = Badge,
-    })
+
+    --// Prefer the lucide info glyph; the soft filled circle is only a fallback when icons are unavailable
+    local Glyph = if InfoIcon
+        then Library:CreateIcon(InfoIcon, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ImageColor3 = "FontColor",
+            ImageTransparency = 0.5,
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(13, 13),
+            ZIndex = Badge.ZIndex,
+            Parent = Badge,
+        })
+        else nil
+
+    local function SetHover(Hovering: boolean)
+        if Glyph then
+            TweenService:Create(Glyph, Library.HoverTweenInfo, { ImageTransparency = if Hovering then 0 else 0.5 }):Play()
+        else
+            TweenService:Create(Badge, Library.HoverTweenInfo, {
+                TextTransparency = if Hovering then 0 else 0.4,
+                BackgroundTransparency = if Hovering then 0.8 else 0.88,
+            }):Play()
+        end
+    end
 
     local Hint = {
         Text = Text,
@@ -4848,7 +4867,7 @@ function Library:AddHint(Label: TextLabel, Text: string)
     local function Reposition()
         local TextWidth = math.min(Label.TextBounds.X, Label.AbsoluteSize.X)
         Badge.Position = Label.Position
-            + UDim2.new(0, TextWidth + 5, Label.Size.Y.Scale * 0.5, Label.Size.Y.Offset * 0.5)
+            + UDim2.new(0, TextWidth + 4, Label.Size.Y.Scale * 0.5, Label.Size.Y.Offset * 0.5)
         Badge.Visible = Label.Visible and Label.Text ~= ""
     end
 
@@ -4856,12 +4875,10 @@ function Library:AddHint(Label: TextLabel, Text: string)
     table.insert(Hint.Connections, Label:GetPropertyChangedSignal("AbsoluteSize"):Connect(Reposition))
     table.insert(Hint.Connections, Label:GetPropertyChangedSignal("Visible"):Connect(Reposition))
     table.insert(Hint.Connections, Badge.MouseEnter:Connect(function()
-        TweenService:Create(Badge, Library.HoverTweenInfo, { TextTransparency = 0 }):Play()
-        TweenService:Create(Stroke, Library.HoverTweenInfo, { Transparency = 0.2 }):Play()
+        SetHover(true)
     end))
     table.insert(Hint.Connections, Badge.MouseLeave:Connect(function()
-        TweenService:Create(Badge, Library.HoverTweenInfo, { TextTransparency = 0.45 }):Play()
-        TweenService:Create(Stroke, Library.HoverTweenInfo, { Transparency = 0.6 }):Play()
+        SetHover(false)
     end))
     Reposition()
 
