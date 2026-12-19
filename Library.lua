@@ -16848,8 +16848,16 @@ function Library:CreateWindow(WindowInfo)
 
             for _, Tab in Library.Tabs do
                 if Tab.SubTabStrip then
+                    --// A relayout wins over a running resize; fades are left to finish
+                    if Tab.StripSizeTween then
+                        Tab.StripSizeTween:Cancel()
+                        Tab.StripSizeTween = nil
+                    end
                     Tab.SubTabStroke.Enabled = Side
-                    Tab.SubTabStrip.BackgroundTransparency = if Side then 0 else 1
+                    if Tab.StripSide ~= Side then
+                        Tab.StripSide = Side
+                        Tab.SubTabStrip.BackgroundTransparency = if Side then 0 else 1
+                    end
                     Tab.SubTabPadding.PaddingLeft = UDim.new(0, if Side then 3 else 2)
                     Tab.SubTabPadding.PaddingRight = UDim.new(0, if Side then 3 else 2)
 
@@ -16877,6 +16885,7 @@ function Library:CreateWindow(WindowInfo)
                         Tab.SubTabStrip.Position = UDim2.fromOffset(0, 0)
                         Tab.SubTabStrip.Size = UDim2.new(1, 0, 0, TabBarHeight)
                     end
+                    Tab.StripSize = Tab.SubTabStrip.Size
                     Tab.SubHolder.Position = UDim2.fromOffset(0, HolderTop)
                     Tab.SubHolder.Size = UDim2.new(1, 0, 1, -HolderTop)
                 end
@@ -17497,6 +17506,23 @@ function Library:CreateWindow(WindowInfo)
             TextTransparency = 0.5,
             Parent = TabButton,
         })
+        if Parent then
+            --// An invisible bold copy holds the width, so going bold never resizes the box
+            local Sizer = New("TextLabel", {
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundTransparency = 1,
+                FontFace = "FontBold",
+                LayoutOrder = 1,
+                Size = UDim2.fromScale(0, 1),
+                Text = Name,
+                TextSize = 13,
+                TextTransparency = 1,
+                Parent = TabButton,
+            })
+            TabLabel.AutomaticSize = Enum.AutomaticSize.None
+            TabLabel.Size = UDim2.fromScale(1, 1)
+            TabLabel.Parent = Sizer
+        end
 
         local Entry = {
             Button = TabButton,
@@ -17684,16 +17710,141 @@ function Library:CreateWindow(WindowInfo)
         return Category
     end
 
+    --// Slides the pill behind the active sub-tab; Instant places it without a tween
+    local function MoveSubTabPill(Tab, Instant: boolean?)
+        local Pill, Row = Tab.SubTabPill, Tab.SubTabRow
+        local Active = Tab.ActiveSubTab
+        local Button = Active and not Active.Destroyed and Active.Button
+        if not (Button and Button.Visible) then
+            Pill.Visible = false
+            return
+        end
+
+        local Width = Button.AbsoluteSize.X / Library.DPIScale
+        if Width <= 0 then
+            return
+        end
+
+        local Goal = {
+            Position = UDim2.new(0, (Button.AbsolutePosition.X - Row.AbsolutePosition.X) / Library.DPIScale, 0.5, 0),
+            Size = UDim2.fromOffset(Width, TabBarHeight - 4),
+        }
+        if Tab.PillTween then
+            Tab.PillTween:Cancel()
+            Tab.PillTween = nil
+        end
+        if Instant or not Pill.Visible then
+            Pill.Position = Goal.Position
+            Pill.Size = Goal.Size
+        else
+            Tab.PillTween = TweenService:Create(Pill, Library.TabSelectTweenInfo, Goal)
+            Tab.PillTween:Play()
+        end
+        Pill.Visible = true
+    end
+
+    --// Everything inside a sub-tab box that fades, with the transparency it rests at
+    local function GetStripFades(Tab, WithBox: boolean)
+        local Fades = {}
+        for _, SubTab in Tab.SubTabs do
+            local Rest = if SubTab.Selected then 0 else 0.5
+            table.insert(Fades, { SubTab.Label, "TextTransparency", Rest })
+            if SubTab.Icon then
+                table.insert(Fades, { SubTab.Icon, "ImageTransparency", Rest })
+            end
+        end
+        table.insert(Fades, { Tab.SubTabPill, "BackgroundTransparency", 0 })
+        if WithBox and WindowInfo.TabLayout == "Side" then
+            table.insert(Fades, { Tab.SubTabStrip, "BackgroundTransparency", 0 })
+            table.insert(Fades, { Tab.SubTabStroke, "Transparency", 0.6 })
+        end
+        return Fades
+    end
+
+    local function OpenStrip(Tab, FromWidth: number?)
+        local Strip = Tab.SubTabStrip
+        Tab.StopStripTweens()
+        Tab.StripOpen = true
+        Strip.CanvasPosition = Vector2.zero
+        Strip.Size = Tab.StripSize
+        Strip.Visible = true
+        MoveSubTabPill(Tab, true)
+
+        local Info = Library.TabSelectTweenInfo
+        --// Taking over from another tab's box: start at its width so it reads as one box resizing
+        if FromWidth then
+            Strip.Size = UDim2.new(0, FromWidth, 0, Strip.Size.Y.Offset)
+            Tab.StripSizeTween = TweenService:Create(Strip, Info, { Size = Tab.StripSize })
+            Tab.StripSizeTween:Play()
+        end
+        for _, Fade in GetStripFades(Tab, FromWidth == nil) do
+            Fade[1][Fade[2]] = 1
+            table.insert(Tab.StripTweens, TweenService:Create(Fade[1], Info, { [Fade[2]] = Fade[3] }))
+        end
+        for _, Tween in Tab.StripTweens do
+            Tween:Play()
+        end
+    end
+
+    local function CloseStrip(Tab, Instant: boolean)
+        Tab.StopStripTweens()
+        Tab.StripOpen = false
+        if Instant then
+            Tab.SubTabStrip.Visible = false
+            return
+        end
+
+        local Info = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        for _, Fade in GetStripFades(Tab, true) do
+            local Tween = TweenService:Create(Fade[1], Info, { [Fade[2]] = 1 })
+            table.insert(Tab.StripTweens, Tween)
+            Tween:Play()
+        end
+        --// Reopening bumps the token, so a late finish can't hide a box that is showing again
+        local Token = Tab.StripToken
+        task.delay(Info.Time, function()
+            if Tab.StripToken == Token and not Tab.Destroyed and not Library.Unloaded then
+                Tab.SubTabStrip.Visible = false
+            end
+        end)
+    end
+
     --// Parents with sub-tabs show their strip and stay lit while one of their sub-tabs is active
     local function SyncSubTabStrips()
         local Active = Library.ActiveTab
+        local Opening = Active and Active.ParentTab
+        if Opening and (not Opening.SubTabStrip or Opening.StripOpen) then
+            Opening = nil
+        end
+
+        local FromWidth
         for _, Tab in Library.Tabs do
-            if Tab.SubTabStrip then
-                local Open = Active ~= nil and Active.ParentTab == Tab
-                Tab.SubTabStrip.Visible = Open
-                Tab.SubHolder.Visible = Open
-                Tab:SetSelected(Open)
+            if not Tab.SubTabStrip then
+                continue
             end
+
+            local Open = Active ~= nil and Active.ParentTab == Tab
+            Tab.SubHolder.Visible = Open
+            Tab:SetSelected(Open)
+            if Open then
+                if Tab.StripOpen then
+                    MoveSubTabPill(Tab)
+                end
+            elseif Tab.StripOpen then
+                local InHeader = Tab.SubTabStrip.Parent == TopBar
+                local HandsOver = Opening ~= nil and Opening.SubTabStrip.Parent == Tab.SubTabStrip.Parent
+                if HandsOver and WindowInfo.TabLayout == "Side" then
+                    FromWidth = Tab.SubTabStrip.AbsoluteSize.X / Library.DPIScale
+                end
+                CloseStrip(Tab, HandsOver or not InHeader)
+            elseif Opening and Tab.SubTabStrip.Visible then
+                --// Still fading out from an earlier switch: don't leave two boxes overlapping
+                CloseStrip(Tab, true)
+            end
+        end
+
+        if Opening then
+            OpenStrip(Opening, FromWidth)
         end
     end
 
@@ -17723,7 +17874,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         if not tonumber(Order) then
-            Order = #(if ParentTab then ParentTab.SubTabStrip elseif Category then Category.Items else Tabs):GetChildren()
+            Order = #(if ParentTab then ParentTab.SubTabRow elseif Category then Category.Items else Tabs):GetChildren()
         end
 
         --// Sub-tabs are keyed under their parent so names can repeat across parents
@@ -17742,7 +17893,7 @@ function Library:CreateWindow(WindowInfo)
         Icon = Library:GetCustomIcon(Icon)
         do
             TabButton, TabLabel, TabIcon, TabStroke, _TabEntry =
-                CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabStrip, Category and Category.Items)
+                CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabRow, Category and Category.Items)
 
             --// Tab Container \\--
             TabContainer = New("Frame", {
@@ -17856,7 +18007,19 @@ function Library:CreateWindow(WindowInfo)
             Category = Category,
             SubTabs = {},
             ActiveSubTab = nil,
+            Label = TabLabel,
+            Icon = TabIcon,
             SubTabStrip = nil :: ScrollingFrame?,
+            SubTabRow = nil :: Frame?,
+            SubTabPill = nil :: Frame?,
+            PillTween = nil :: Tween?,
+            StripOpen = false,
+            StripSide = nil :: boolean?,
+            StripSize = UDim2.fromOffset(0, 0),
+            StripSizeTween = nil :: Tween?,
+            StripToken = 0,
+            StripTweens = {} :: { Tween },
+            StopStripTweens = nil :: (() -> ())?,
             SubTabLayout = nil :: UIListLayout?,
             SubTabPadding = nil :: UIPadding?,
             SubTabStroke = nil :: UIStroke?,
@@ -18967,7 +19130,8 @@ function Library:CreateWindow(WindowInfo)
                 NewTween:Play()
             end
 
-            Tween(TabButton, { BackgroundTransparency = Selected and 0 or 1 })
+            --// Sub-tabs share one sliding pill instead of each filling their own button
+            Tween(TabButton, { BackgroundTransparency = if Selected and not ParentTab then 0 else 1 })
             Tween(TabStroke, { Transparency = if Selected and not ParentTab then 0 else 1 })
             SetTabWeight(TabLabel, Selected, ParentTab ~= nil)
 
@@ -19058,12 +19222,55 @@ function Library:CreateWindow(WindowInfo)
                     Transparency = 0.6,
                     Parent = Tab.SubTabStrip,
                 })
+
+                --// The pill sits outside the list so it can slide freely behind the labels
+                Tab.SubTabPill = New("Frame", {
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    BackgroundColor3 = function()
+                        return Library.Scheme.OutlineColor:Lerp(Library.Scheme.FontColor, 0.1)
+                    end,
+                    BorderSizePixel = 0,
+                    Position = UDim2.fromScale(0, 0.5),
+                    Size = UDim2.fromOffset(0, TabBarHeight - 4),
+                    Visible = false,
+                    Parent = Tab.SubTabStrip,
+                })
+                table.insert(
+                    Library.Corners,
+                    New("UICorner", {
+                        CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                        Parent = Tab.SubTabPill,
+                    })
+                )
+                New("UIGradient", {
+                    Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150)),
+                    Rotation = 90,
+                    Parent = Tab.SubTabPill,
+                })
+                Tab.SubTabRow = New("Frame", {
+                    AutomaticSize = Enum.AutomaticSize.X,
+                    BackgroundTransparency = 1,
+                    Size = UDim2.fromScale(0, 1),
+                    Parent = Tab.SubTabStrip,
+                })
+                Tab.StopStripTweens = function()
+                    Tab.StripToken += 1
+                    for _, Tween in Tab.StripTweens do
+                        Tween:Cancel()
+                    end
+                    table.clear(Tab.StripTweens)
+                    if Tab.StripSizeTween then
+                        Tab.StripSizeTween:Cancel()
+                        Tab.StripSizeTween = nil
+                    end
+                end
+
                 Tab.SubTabLayout = New("UIListLayout", {
                     FillDirection = Enum.FillDirection.Horizontal,
                     Padding = UDim.new(0, 2),
                     SortOrder = Enum.SortOrder.LayoutOrder,
                     VerticalAlignment = Enum.VerticalAlignment.Center,
-                    Parent = Tab.SubTabStrip,
+                    Parent = Tab.SubTabRow,
                 })
                 Tab.SubTabPadding = New("UIPadding", {
                     PaddingLeft = UDim.new(0, 2),
@@ -19073,7 +19280,10 @@ function Library:CreateWindow(WindowInfo)
 
                 table.insert(
                     Tab.Connections,
-                    Tab.SubTabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(LayoutHeader)
+                    Tab.SubTabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                        LayoutHeader()
+                        MoveSubTabPill(Tab, true)
+                    end)
                 )
 
                 Tab.SubHolder = New("Frame", {

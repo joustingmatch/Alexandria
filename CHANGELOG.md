@@ -8,6 +8,7 @@
 + The built-in Home tab is pinned above the tab box, like the Discord tab below it
 + The sidebar profile card shows an initial in a circle instead of the avatar
 + AddSettings on toggles and labels uses a plain sliders icon, and its panel opens under the icon
++ The active sub-tab pill slides between sub-tabs, and the sub-tab box resizes or fades smoothly when switching tabs
 - Removed the header tab dropdown, the folder button with its quick config menu, and the tab path line
 ```
 
