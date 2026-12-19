@@ -16366,7 +16366,7 @@ function Library:CreateWindow(WindowInfo)
             Parent = SidebarPanel,
         })
 
-        --// Profile card at the bottom of the sidebar: initial in a circle, display name, current game
+        --// Profile card at the bottom of the sidebar: avatar headshot in a circle, display name, current game
         ProfileCard = New("Frame", {
             AnchorPoint = Vector2.new(0, 1),
             BackgroundTransparency = 1,
@@ -16392,13 +16392,15 @@ function Library:CreateWindow(WindowInfo)
             CornerRadius = UDim.new(1, 0),
             Parent = AvatarCircle,
         })
-        local AvatarInitial = New("TextLabel", {
+        local AvatarHeadshot = New("ImageLabel", {
             BackgroundTransparency = 1,
-            FontFace = "FontMedium",
+            Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", LocalPlayer.UserId),
             Size = UDim2.fromScale(1, 1),
-            Text = "",
-            TextSize = 13,
             Parent = AvatarCircle,
+        })
+        New("UICorner", {
+            CornerRadius = UDim.new(1, 0),
+            Parent = AvatarHeadshot,
         })
         Library:AddAvatarImage(AvatarCircle)
         local ProfileName = New("TextLabel", {
@@ -16427,13 +16429,6 @@ function Library:CreateWindow(WindowInfo)
         Library.ProfileName = ProfileName
         Library.ProfileGame = ProfileGame
         Library:AddSpoilerLabel(ProfileName)
-
-        --// Read from the label rather than the player, so a hidden name hides its initial too
-        local function RefreshInitial()
-            AvatarInitial.Text = string.upper(string.match(ProfileName.Text, utf8.charpattern) or "")
-        end
-        RefreshInitial()
-        Library:GiveSignal(ProfileName:GetPropertyChangedSignal("Text"):Connect(RefreshInitial))
 
         --// The name is hidden or shown from the Home tab's Name chip now, so the card
         --// itself carries no control of its own
