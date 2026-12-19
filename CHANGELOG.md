@@ -1,3 +1,16 @@
+## 19.12.2026
+
+```diff
+[changes]
++ Moved the search bar to the top right of the header, beside the minimize button (side layout)
++ Sub-tabs now sit in a boxed pill group in the header, and drop to their own row when they don't fit
++ Sidebar tabs now sit in a box with a raised pill on the active tab; long lists fade out with a scroll-down arrow
++ The built-in Home tab is pinned above the tab box, like the Discord tab below it
++ The sidebar profile card shows an initial in a circle instead of the avatar
++ AddSettings on toggles and labels uses a plain sliders icon, and its panel opens under the icon
+- Removed the header tab dropdown, the folder button with its quick config menu, and the tab path line
+```
+
 ## 10.12.2026
 
 ```diff

@@ -176,7 +176,6 @@ local Library = {
     --// Session: when this load happened, and how many loads this executor has seen
     LoadedAt = os.clock(),
     ExecCount = 1,
-    QuickConfigProvider = nil :: any, --// set by Window:SetQuickConfig (SaveManager does it for you)
     IsRobloxFocused = true,
 
     --// Device \\--
@@ -7168,17 +7167,21 @@ do
         local IsForButton = ParentObj.Type == "Button" or ParentObj.Type == "SubButton"
         local IsForContainer = ParentObj.Type == "Input" or ParentObj.Type == "Dropdown"
         local ParentContainer = IsForContainer and ParentObj.Container or nil
+        local IsBare = not (IsForButton or IsForContainer) --// toggles and labels get just the icon, no box
 
         local Gear = New("TextButton", {
             BackgroundColor3 = "MainColor",
+            BackgroundTransparency = IsBare and 1 or 0,
             Size = UDim2.fromOffset(18, 18),
             Text = "",
         })
 
-        New("UIStroke", {
-            Color = "OutlineColor",
-            Parent = Gear,
-        })
+        if not IsBare then
+            New("UIStroke", {
+                Color = "OutlineColor",
+                Parent = Gear,
+            })
+        end
 
         local GearCorner = New("UICorner", {
             TopLeftRadius = UDim.new(0, Library.CornerRadius / 2),
@@ -7196,7 +7199,7 @@ do
             Parent = Gear,
         })
 
-        local Icon = Library:CreateIcon(SettingsIcon, {
+        local Icon = Library:CreateIcon(Library:GetIcon("settings-2") or SettingsIcon, {
             ImageColor3 = "FontColor",
             ImageTransparency = 0.5,
             Size = UDim2.fromScale(1, 1),
@@ -7221,7 +7224,6 @@ do
             Gear.Size = UDim2.fromOffset(Height, Height)
             Gear.Parent = ParentObj.Holder
         else
-            Gear.Size = UDim2.fromOffset(21, 21)
             Gear.Parent = ParentObj.TextLabel
         end
 
@@ -7239,6 +7241,10 @@ do
         end
 
         local SettingsMenu; SettingsMenu = Library:AddContextMenu(Gear, GetMenuSize, function()
+            if IsBare then
+                --// Right edges line up, so the panel stays over its own groupbox
+                return { Gear.AbsoluteSize.X - GetMenuSize().X.Offset * Library.DPIScale, Gear.AbsoluteSize.Y + 4 }
+            end
             return { 0.5, Gear.AbsoluteSize.Y + 1.5 }
         end, 1, function(Active: boolean)
             local Half = UDim.new(0, Library.CornerRadius / 2)
@@ -7251,7 +7257,7 @@ do
 
             local MenuCorner = SettingsMenu and SettingsMenu.Corner
             if MenuCorner then
-                MenuCorner.TopLeftRadius = Zero
+                MenuCorner.TopLeftRadius = if IsBare then Half else Zero
                 MenuCorner.TopRightRadius = Half
                 MenuCorner.BottomRightRadius = Half
                 MenuCorner.BottomLeftRadius = Half
@@ -15889,15 +15895,16 @@ function Library:CreateWindow(WindowInfo)
 
     --// Shell layout: header, tab strip, content, footer
     local WindowPadding = 10
-    --// Header is two rows: [title / version | folder + tab picker (or tabs) | user] over [search | breadcrumb]
+    --// Side layout header: [title / version | sub-tabs | search + minimize]
+    --// Top layout header: [title / version | tabs | minimize] over [search]
     local HeaderRowHeight = 56
-    local HeaderHeight = HeaderRowHeight + 42
     local TabBarHeight = 30
     local FooterHeight = 28
     local SearchWidth = math.max(120, tonumber(WindowInfo.SideTabsWidth) or 180) --// sidebar column width
     local SidebarWidth = WindowPadding * 2 + SearchWidth
     local HeaderRightX = SidebarWidth + 12
-    local ContentTop = HeaderRowHeight + 24 --// content starts right under the breadcrumb
+    local ContentTop = HeaderRowHeight + 24 --// top layout: leaves room for the search box
+    local SideContentTop = HeaderRowHeight + 1 --// side layout: groupboxes line up with the sidebar box
 
     --// Grip sits in the footer's corner, inset further as the window corner rounds
     local function GetResizeGripPosition(Radius: number): UDim2
@@ -15945,7 +15952,6 @@ function Library:CreateWindow(WindowInfo)
     local BadgeLabel
     local SearchBox
     local CurrentTabInfo
-    local CurrentTabLabel
     local CurrentTabDescription
     local ResizeButton
     local Tabs
@@ -15961,14 +15967,10 @@ function Library:CreateWindow(WindowInfo)
     local SidebarPanel
     local ProfileCard
     local ProfileHeight = 52
+    local TabsBox
+    local HomeSlot --// fixed sidebar row above the tab box, home of the built-in Home tab
     local PinnedSlot --// fixed sidebar row just above the profile card, home of the built-in Discord tab
-    local FolderButton
-    local TabPicker
-    local TabPickerLabel
-    local TabPickerMenu
-    local CloseTabPicker
-    local CloseQuickConfig
-    local ToggleSidebarCallback
+    local LayoutHeader
     local WindowSnapConfig = {
         Enabled = WindowInfo.Snapping,
         Distance = WindowInfo.SnapDistance,
@@ -15977,7 +15979,6 @@ function Library:CreateWindow(WindowInfo)
     }
 
     local RefreshWindowTitleSize
-    local FitTopTabsBounds
 
     do
         local KeybindFrame, KeybindContainer, _, KeybindDivider, KeybindLabelPadding = Library:AddDraggableMenu("Keybinds")
@@ -16325,21 +16326,50 @@ function Library:CreateWindow(WindowInfo)
             Parent = SidebarPanel,
         })
 
+        --// Box behind the tab list; LayoutTabsBox keeps it hugging the tabs
+        TabsBox = New("Frame", {
+            BackgroundColor3 = "MainColor",
+            Position = UDim2.fromOffset(WindowPadding, HeaderRowHeight + 8),
+            Size = UDim2.fromOffset(SearchWidth, 0),
+            Parent = SidebarPanel,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = TabsBox,
+            })
+        )
+        New("UIStroke", {
+            Color = "OutlineColor",
+            Transparency = 0.4,
+            Parent = TabsBox,
+        })
+
+        --// Pinned row above the tab box for the built-in Home tab
+        HomeSlot = New("Frame", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(WindowPadding + 3, HeaderRowHeight + 8),
+            Size = UDim2.fromOffset(SearchWidth - 6, TabBarHeight),
+            Visible = false,
+            Parent = SidebarPanel,
+        })
+
         --// Pinned row above the profile card; the built-in Discord tab lives here so it
         --// never scrolls away with the rest of the sidebar
         PinnedSlot = New("Frame", {
             AnchorPoint = Vector2.new(0, 1),
             BackgroundTransparency = 1,
             Position = UDim2.new(0, WindowPadding, 1, -WindowPadding),
-            Size = UDim2.new(0, SearchWidth, 0, TabBarHeight),
+            Size = UDim2.new(0, SearchWidth - 6, 0, TabBarHeight),
             Visible = false,
             Parent = SidebarPanel,
         })
 
-        --// Profile card at the bottom of the sidebar: avatar headshot, display name, current game
+        --// Profile card at the bottom of the sidebar: initial in a circle, display name, current game
         ProfileCard = New("Frame", {
             AnchorPoint = Vector2.new(0, 1),
-            BackgroundColor3 = "MainColor",
+            BackgroundTransparency = 1,
             Position = UDim2.new(0, WindowPadding, 1, -WindowPadding),
             Size = UDim2.new(0, SearchWidth, 0, ProfileHeight),
             Parent = SidebarPanel,
@@ -16351,23 +16381,31 @@ function Library:CreateWindow(WindowInfo)
                 Parent = ProfileCard,
             })
         )
-        local AvatarImage = New("ImageLabel", {
+        local AvatarCircle = New("Frame", {
             AnchorPoint = Vector2.new(0, 0.5),
-            BackgroundColor3 = "BackgroundColor",
+            BackgroundColor3 = "OutlineColor",
             Position = UDim2.new(0, 8, 0.5, 0),
-            Size = UDim2.fromOffset(36, 36),
+            Size = UDim2.fromOffset(32, 32),
             Parent = ProfileCard,
         })
         New("UICorner", {
             CornerRadius = UDim.new(1, 0),
-            Parent = AvatarImage,
+            Parent = AvatarCircle,
         })
-        Library:AddAvatarImage(AvatarImage)
+        local AvatarInitial = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = "FontMedium",
+            Size = UDim2.fromScale(1, 1),
+            Text = "",
+            TextSize = 13,
+            Parent = AvatarCircle,
+        })
+        Library:AddAvatarImage(AvatarCircle)
         local ProfileName = New("TextLabel", {
             BackgroundTransparency = 1,
             FontFace = "FontBold",
-            Position = UDim2.new(0, 52, 0.5, -15),
-            Size = UDim2.new(1, -82, 0, 15),
+            Position = UDim2.new(0, 50, 0.5, -15),
+            Size = UDim2.new(1, -58, 0, 15),
             Text = LocalPlayer.DisplayName,
             TextSize = 13,
             TextTruncate = Enum.TextTruncate.AtEnd,
@@ -16377,8 +16415,8 @@ function Library:CreateWindow(WindowInfo)
         local ProfileGame = New("TextLabel", {
             BackgroundTransparency = 1,
             FontFace = "FontMedium",
-            Position = UDim2.new(0, 52, 0.5, 1),
-            Size = UDim2.new(1, -82, 0, 14),
+            Position = UDim2.new(0, 50, 0.5, 1),
+            Size = UDim2.new(1, -58, 0, 14),
             Text = "",
             TextColor3 = "MutedFontColor",
             TextSize = 11,
@@ -16390,17 +16428,16 @@ function Library:CreateWindow(WindowInfo)
         Library.ProfileGame = ProfileGame
         Library:AddSpoilerLabel(ProfileName)
 
+        --// Read from the label rather than the player, so a hidden name hides its initial too
+        local function RefreshInitial()
+            AvatarInitial.Text = string.upper(string.match(ProfileName.Text, utf8.charpattern) or "")
+        end
+        RefreshInitial()
+        Library:GiveSignal(ProfileName:GetPropertyChangedSignal("Text"):Connect(RefreshInitial))
+
         --// The name is hidden or shown from the Home tab's Name chip now, so the card
         --// itself carries no control of its own
 
-        task.spawn(function()
-            local Ok, Image = pcall(function()
-                return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-            end)
-            if Ok and Image and AvatarImage.Parent then
-                AvatarImage.Image = Image
-            end
-        end)
         task.spawn(function()
             local GameName
             if game.PlaceId ~= 0 then
@@ -16507,21 +16544,6 @@ function Library:CreateWindow(WindowInfo)
         end
         RefreshWindowTitleSize()
         Library:GiveSignal(TitleHolder:GetPropertyChangedSignal("AbsoluteSize"):Connect(RefreshWindowTitleSize))
-
-        --// Breadcrumb under the tabs: "Parent › Tab" (or just "Tab")
-        CurrentTabLabel = New("TextLabel", {
-            BackgroundTransparency = 1,
-            FontFace = "FontMedium",
-            Position = UDim2.fromOffset(HeaderRightX + 2, HeaderRowHeight - 6),
-            RichText = true,
-            Size = UDim2.new(1, -HeaderRightX - WindowPadding - 2, 0, 24),
-            Text = "",
-            TextColor3 = "MutedFontColor",
-            TextSize = 13,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = TopBar,
-        })
 
         --// Top Right Bar: [search] username [badge], right-aligned and sized to its content
         RightWrapper = New("Frame", {
@@ -16700,645 +16722,6 @@ function Library:CreateWindow(WindowInfo)
             Library:ApplyLucideIcon(SearchIconImage, SearchIcon)
         end
 
-        --// Folder button (hides/shows the sidebar) and the tab picker, side layout only
-        local PickerY = HeaderRowHeight / 2
-        FolderButton = New("TextButton", {
-            AnchorPoint = Vector2.new(0, 0.5),
-            AutoButtonColor = false,
-            BackgroundColor3 = "MainColor",
-            Position = UDim2.fromOffset(HeaderRightX, PickerY),
-            Size = UDim2.fromOffset(36, 36),
-            Text = "",
-            Parent = TopBar,
-        })
-        table.insert(
-            Library.Corners,
-            New("UICorner", {
-                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                Parent = FolderButton,
-            })
-        )
-        local FolderImage = New("ImageLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            BackgroundTransparency = 1,
-            ImageColor3 = "FontColor",
-            ImageTransparency = 0.25,
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(16, 16),
-            Parent = FolderButton,
-        })
-        local FolderIcon = Library:GetIcon("folder-cog") or Library:GetIcon("folder")
-        if FolderIcon then
-            Library:ApplyLucideIcon(FolderImage, FolderIcon)
-        end
-        Library:GiveSignal(FolderButton.MouseEnter:Connect(function()
-            TweenService:Create(FolderImage, Library.HoverTweenInfo, { ImageTransparency = 0 }):Play()
-        end))
-        Library:GiveSignal(FolderButton.MouseLeave:Connect(function()
-            TweenService:Create(FolderImage, Library.HoverTweenInfo, { ImageTransparency = 0.25 }):Play()
-        end))
-        --// Quick config menu: wired up in the folder-button handler below
-        local ToggleQuickConfig
-        Library:GiveSignal(FolderButton.MouseButton1Click:Connect(function()
-            if Library.QuickConfigProvider then
-                ToggleQuickConfig()
-            elseif ToggleSidebarCallback then
-                ToggleSidebarCallback()
-            end
-        end))
-
-        TabPicker = New("TextButton", {
-            AnchorPoint = Vector2.new(0, 0.5),
-            AutoButtonColor = false,
-            BackgroundColor3 = "MainColor",
-            Position = UDim2.fromOffset(HeaderRightX + 44, PickerY),
-            Size = UDim2.fromOffset(210, 36),
-            Text = "",
-            Parent = TopBar,
-        })
-        table.insert(
-            Library.Corners,
-            New("UICorner", {
-                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                Parent = TabPicker,
-            })
-        )
-        TabPickerLabel = New("TextLabel", {
-            BackgroundTransparency = 1,
-            FontFace = "FontMedium",
-            Position = UDim2.fromOffset(13, 0),
-            Size = UDim2.new(1, -44, 1, 0),
-            Text = "",
-            TextSize = 13,
-            TextTransparency = 0.15,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = TabPicker,
-        })
-        local PickerChevron = New("ImageLabel", {
-            AnchorPoint = Vector2.new(1, 0.5),
-            BackgroundTransparency = 1,
-            ImageColor3 = "MutedFontColor",
-            Position = UDim2.new(1, -12, 0.5, 0),
-            Size = UDim2.fromOffset(14, 14),
-            Parent = TabPicker,
-        })
-        local ChevronIcon = Library:GetIcon("chevron-down")
-        if ChevronIcon then
-            Library:ApplyLucideIcon(PickerChevron, ChevronIcon)
-        end
-
-        TabPickerMenu = New("Frame", {
-            AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundColor3 = "BackgroundColor",
-            Position = UDim2.fromOffset(HeaderRightX + 44, PickerY + 22),
-            Size = UDim2.fromOffset(210, 0),
-            Visible = false,
-            ZIndex = 50,
-            Parent = MainFrame,
-        })
-        table.insert(
-            Library.Corners,
-            New("UICorner", {
-                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                Parent = TabPickerMenu,
-            })
-        )
-        New("UIStroke", {
-            Color = "OutlineColor",
-            Parent = TabPickerMenu,
-        })
-        New("UIListLayout", {
-            Padding = UDim.new(0, 2),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = TabPickerMenu,
-        })
-        New("UIPadding", {
-            PaddingBottom = UDim.new(0, 4),
-            PaddingLeft = UDim.new(0, 4),
-            PaddingRight = UDim.new(0, 4),
-            PaddingTop = UDim.new(0, 4),
-            Parent = TabPickerMenu,
-        })
-
-        --// Tabs that share the active tab's parent, category or (when uncategorised) the top level
-        local function GetSiblingTabs()
-            local Active = Library.ActiveTab
-            local List = {}
-            if not Active then
-                return List
-            end
-            if Active.ParentTab then
-                for _, SubTab in Active.ParentTab.SubTabs do
-                    table.insert(List, SubTab)
-                end
-            else
-                for _, Tab in Library.Tabs do
-                    if not Tab.ParentTab and Tab.Category == Active.Category and Tab.Button and Tab.Button.Visible then
-                        table.insert(List, Tab)
-                    end
-                end
-            end
-            table.sort(List, function(A, B)
-                return A.Button.LayoutOrder < B.Button.LayoutOrder
-            end)
-            return List
-        end
-
-        CloseTabPicker = function()
-            TabPickerMenu.Visible = false
-            TweenService:Create(PickerChevron, Library.HoverTweenInfo, { Rotation = 0 }):Play()
-        end
-
-        local function OpenTabPicker()
-            if CloseQuickConfig then
-                CloseQuickConfig()
-            end
-            for _, Child in TabPickerMenu:GetChildren() do
-                if Child:IsA("TextButton") then
-                    Child:Destroy()
-                end
-            end
-
-            for Index, Tab in GetSiblingTabs() do
-                local IsActive = Library.ActiveTab == Tab
-                local Item = New("TextButton", {
-                    AutoButtonColor = false,
-                    BackgroundColor3 = "MainColor",
-                    BackgroundTransparency = IsActive and 0 or 1,
-                    FontFace = "FontMedium",
-                    LayoutOrder = Index,
-                    Size = UDim2.new(1, 0, 0, 28),
-                    Text = Tab.Name,
-                    TextSize = 13,
-                    TextTransparency = IsActive and 0 or 0.4,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    ZIndex = 51,
-                    Parent = TabPickerMenu,
-                })
-                New("UICorner", {
-                    CornerRadius = UDim.new(0, math.max(0, WindowInfo.CornerRadius - 2)),
-                    Parent = Item,
-                })
-                New("UIPadding", {
-                    PaddingLeft = UDim.new(0, 9),
-                    PaddingRight = UDim.new(0, 9),
-                    Parent = Item,
-                })
-                Item.MouseEnter:Connect(function()
-                    if Library.ActiveTab ~= Tab then
-                        TweenService:Create(Item, Library.HoverTweenInfo, { BackgroundTransparency = 0.5, TextTransparency = 0.1 }):Play()
-                    end
-                end)
-                Item.MouseLeave:Connect(function()
-                    if Library.ActiveTab ~= Tab then
-                        TweenService:Create(Item, Library.HoverTweenInfo, { BackgroundTransparency = 1, TextTransparency = 0.4 }):Play()
-                    end
-                end)
-                Item.MouseButton1Click:Connect(function()
-                    CloseTabPicker()
-                    Tab:Show()
-                end)
-            end
-
-            TabPickerMenu.Visible = true
-            TweenService:Create(PickerChevron, Library.HoverTweenInfo, { Rotation = 180 }):Play()
-        end
-
-        Library:GiveSignal(TabPicker.MouseButton1Click:Connect(function()
-            if TabPickerMenu.Visible then
-                CloseTabPicker()
-            else
-                OpenTabPicker()
-            end
-        end))
-
-        --// Quick config popover: a searchable list of saved configs that load on click \\--
-        local QuickWidth = 260
-        local QuickMenu = New("Frame", {
-            AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundColor3 = "BackgroundColor",
-            Position = UDim2.fromOffset(HeaderRightX, PickerY + 24),
-            Size = UDim2.fromOffset(QuickWidth, 0),
-            Visible = false,
-            ZIndex = 50,
-            Parent = MainFrame,
-        })
-        table.insert(
-            Library.Corners,
-            New("UICorner", {
-                CornerRadius = UDim.new(0, WindowInfo.CornerRadius + 2),
-                Parent = QuickMenu,
-            })
-        )
-        New("UIStroke", {
-            Color = "OutlineColor",
-            Parent = QuickMenu,
-        })
-        New("UIListLayout", {
-            Padding = UDim.new(0, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = QuickMenu,
-        })
-        New("UIPadding", {
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 10),
-            PaddingTop = UDim.new(0, 10),
-            Parent = QuickMenu,
-        })
-
-        local function QuickIconButton(IconName: string, Order: number, Parent: Instance, Size: number?)
-            local Button = New("TextButton", {
-                AutoButtonColor = false,
-                BackgroundColor3 = "MainColor",
-                LayoutOrder = Order,
-                Size = UDim2.fromOffset(Size or 30, Size or 30),
-                Text = "",
-                ZIndex = 51,
-                Parent = Parent,
-            })
-            New("UICorner", {
-                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                Parent = Button,
-            })
-            local Image = New("ImageLabel", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                BackgroundTransparency = 1,
-                ImageColor3 = "FontColor",
-                ImageTransparency = 0.25,
-                Position = UDim2.fromScale(0.5, 0.5),
-                Size = UDim2.fromOffset(15, 15),
-                ZIndex = 52,
-                Parent = Button,
-            })
-            local Icon = Library:GetIcon(IconName)
-            if Icon then
-                Library:ApplyLucideIcon(Image, Icon)
-            end
-            Button.MouseEnter:Connect(function()
-                TweenService:Create(Image, Library.HoverTweenInfo, { ImageTransparency = 0 }):Play()
-            end)
-            Button.MouseLeave:Connect(function()
-                TweenService:Create(Image, Library.HoverTweenInfo, { ImageTransparency = 0.25 }):Play()
-            end)
-            return Button, Image
-        end
-
-        --// Row 1: "Presets" label pill, then save-new and copy-to-clipboard buttons
-        local QuickTop = New("Frame", {
-            BackgroundTransparency = 1,
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 30),
-            ZIndex = 51,
-            Parent = QuickMenu,
-        })
-        local PresetsPill = New("Frame", {
-            AutomaticSize = Enum.AutomaticSize.X,
-            BackgroundColor3 = "MainColor",
-            Size = UDim2.fromOffset(0, 30),
-            ZIndex = 51,
-            Parent = QuickTop,
-        })
-        New("UICorner", {
-            CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-            Parent = PresetsPill,
-        })
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 12),
-            Parent = PresetsPill,
-        })
-        New("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            Padding = UDim.new(0, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            VerticalAlignment = Enum.VerticalAlignment.Center,
-            Parent = PresetsPill,
-        })
-        local PresetsIcon = New("ImageLabel", {
-            BackgroundTransparency = 1,
-            ImageColor3 = "FontColor",
-            Size = UDim2.fromOffset(15, 15),
-            ZIndex = 52,
-            Parent = PresetsPill,
-        })
-        local CloudIcon = Library:GetIcon("cloud-upload") or Library:GetIcon("layers")
-        if CloudIcon then
-            Library:ApplyLucideIcon(PresetsIcon, CloudIcon)
-        end
-        New("TextLabel", {
-            AutomaticSize = Enum.AutomaticSize.X,
-            BackgroundTransparency = 1,
-            FontFace = "FontBold",
-            LayoutOrder = 1,
-            Size = UDim2.fromScale(0, 1),
-            Text = "Presets",
-            TextSize = 13,
-            ZIndex = 52,
-            Parent = PresetsPill,
-        })
-
-        local QuickActions = New("Frame", {
-            AnchorPoint = Vector2.new(1, 0),
-            AutomaticSize = Enum.AutomaticSize.X,
-            BackgroundTransparency = 1,
-            Position = UDim2.fromScale(1, 0),
-            Size = UDim2.fromOffset(0, 30),
-            ZIndex = 51,
-            Parent = QuickTop,
-        })
-        New("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            HorizontalAlignment = Enum.HorizontalAlignment.Right,
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = QuickActions,
-        })
-        local QuickSaveButton = QuickIconButton("plus", 1, QuickActions)
-        local QuickCopyButton = QuickIconButton("clipboard-copy", 2, QuickActions)
-
-        --// Row 2: filter box + sort toggle
-        local QuickSearchRow = New("Frame", {
-            BackgroundTransparency = 1,
-            LayoutOrder = 2,
-            Size = UDim2.new(1, 0, 0, 32),
-            ZIndex = 51,
-            Parent = QuickMenu,
-        })
-        local QuickSearch = New("TextBox", {
-            BackgroundColor3 = "MainColor",
-            ClearTextOnFocus = false,
-            PlaceholderText = "Search",
-            Size = UDim2.new(1, -38, 1, 0),
-            Text = "",
-            TextSize = 13,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ZIndex = 51,
-            Parent = QuickSearchRow,
-        })
-        New("UICorner", {
-            CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-            Parent = QuickSearch,
-        })
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0, 30),
-            PaddingRight = UDim.new(0, 8),
-            Parent = QuickSearch,
-        })
-        local QuickSearchIcon = New("ImageLabel", {
-            AnchorPoint = Vector2.new(0, 0.5),
-            BackgroundTransparency = 1,
-            ImageColor3 = "MutedFontColor",
-            Position = UDim2.new(0, -21, 0.5, 0),
-            Size = UDim2.fromOffset(14, 14),
-            ZIndex = 52,
-            Parent = QuickSearch,
-        })
-        if SearchIcon then
-            Library:ApplyLucideIcon(QuickSearchIcon, SearchIcon)
-        end
-        local QuickSortButton, QuickSortImage = QuickIconButton("arrow-down-wide-narrow", 1, QuickSearchRow, 32)
-        QuickSortButton.AnchorPoint = Vector2.new(1, 0)
-        QuickSortButton.Position = UDim2.fromScale(1, 0)
-        QuickSortButton.BackgroundTransparency = 1
-
-        --// Row 3: the configs themselves
-        local QuickList = New("ScrollingFrame", {
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            BackgroundTransparency = 1,
-            CanvasSize = UDim2.fromScale(0, 0),
-            LayoutOrder = 3,
-            ScrollBarThickness = 2,
-            ScrollBarImageColor3 = "OutlineColor",
-            Size = UDim2.new(1, 0, 0, 30),
-            ZIndex = 51,
-            Parent = QuickMenu,
-        })
-        local QuickListLayout = New("UIListLayout", {
-            Padding = UDim.new(0, 2),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = QuickList,
-        })
-
-        local SortDescending = false
-        local RefreshQuickList
-
-        local function QuickNotify(Text: string)
-            Library:Notify(Text)
-        end
-
-        RefreshQuickList = function()
-            for _, Child in QuickList:GetChildren() do
-                if Child:IsA("GuiObject") then
-                    Child:Destroy()
-                end
-            end
-
-            local Provider = Library.QuickConfigProvider
-            local Names = {}
-            if Provider then
-                local Ok, Result = pcall(Provider.RefreshConfigList, Provider)
-                if Ok and typeof(Result) == "table" then
-                    Names = Result
-                end
-            end
-
-            local Filter = string.lower(Trim(QuickSearch.Text))
-            local Shown = {}
-            for _, Name in Names do
-                if Filter == "" or string.find(string.lower(Name), Filter, 1, true) then
-                    table.insert(Shown, Name)
-                end
-            end
-            table.sort(Shown, function(A, B)
-                if SortDescending then
-                    return string.lower(A) > string.lower(B)
-                end
-                return string.lower(A) < string.lower(B)
-            end)
-
-            if #Shown == 0 then
-                New("TextLabel", {
-                    BackgroundTransparency = 1,
-                    FontFace = "FontMedium",
-                    Size = UDim2.new(1, 0, 0, 30),
-                    Text = if #Names == 0 then "No Configs Yet" else "No matches",
-                    TextColor3 = "MutedFontColor",
-                    TextSize = 13,
-                    ZIndex = 52,
-                    Parent = QuickList,
-                })
-            end
-
-            for Index, Name in Shown do
-                local Row = New("TextButton", {
-                    AutoButtonColor = false,
-                    BackgroundColor3 = "MainColor",
-                    BackgroundTransparency = 1,
-                    FontFace = "FontMedium",
-                    LayoutOrder = Index,
-                    Size = UDim2.new(1, -4, 0, 30),
-                    Text = Name,
-                    TextSize = 13,
-                    TextTransparency = 0.2,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    ZIndex = 52,
-                    Parent = QuickList,
-                })
-                New("UICorner", {
-                    CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                    Parent = Row,
-                })
-                New("UIPadding", {
-                    PaddingLeft = UDim.new(0, 10),
-                    PaddingRight = UDim.new(0, 10),
-                    Parent = Row,
-                })
-                Row.MouseEnter:Connect(function()
-                    TweenService:Create(Row, Library.HoverTweenInfo, { BackgroundTransparency = 0, TextTransparency = 0 }):Play()
-                end)
-                Row.MouseLeave:Connect(function()
-                    TweenService:Create(Row, Library.HoverTweenInfo, { BackgroundTransparency = 1, TextTransparency = 0.2 }):Play()
-                end)
-                Row.MouseButton1Click:Connect(function()
-                    local Current = Library.QuickConfigProvider
-                    if not Current then
-                        return
-                    end
-                    local Ok, Success, Err = pcall(Current.Load, Current, Name)
-                    if Ok and Success then
-                        QuickNotify(string.format("Loaded config %q", Name))
-                        CloseQuickConfig()
-                    else
-                        QuickNotify(string.format("Failed to load %q: %s", Name, tostring(if Ok then Err else Success)))
-                    end
-                end)
-            end
-
-            --// Show up to six rows before scrolling
-            local Rows = math.max(1, math.min(#Shown, 6))
-            QuickList.Size = UDim2.new(1, 0, 0, Rows * 30 + (Rows - 1) * 2)
-        end
-        Library:GiveSignal(QuickSearch:GetPropertyChangedSignal("Text"):Connect(function()
-            if QuickMenu.Visible then
-                RefreshQuickList()
-            end
-        end))
-        local _ = QuickListLayout
-
-        Library:GiveSignal(QuickSortButton.MouseButton1Click:Connect(function()
-            SortDescending = not SortDescending
-            TweenService:Create(QuickSortImage, Library.HoverTweenInfo, { Rotation = SortDescending and 180 or 0 }):Play()
-            RefreshQuickList()
-        end))
-
-        --// "+" saves the current settings as a new config, named from the search box when it has text
-        Library:GiveSignal(QuickSaveButton.MouseButton1Click:Connect(function()
-            local Provider = Library.QuickConfigProvider
-            if not Provider then
-                return
-            end
-            local Existing = {}
-            local Ok, Names = pcall(Provider.RefreshConfigList, Provider)
-            if Ok and typeof(Names) == "table" then
-                for _, Name in Names do
-                    Existing[string.lower(Name)] = true
-                end
-            end
-
-            local Typed = Trim(QuickSearch.Text)
-            local BaseName = if Typed ~= "" and string.lower(Typed) ~= "autoload" then Typed else "Config"
-            local Name, Suffix = BaseName, 1
-            if BaseName == "Config" or Existing[string.lower(Name)] then
-                repeat
-                    Name = string.format("%s %d", BaseName, Suffix)
-                    Suffix += 1
-                until not Existing[string.lower(Name)]
-            end
-
-            local SaveOk, Success, Err = pcall(Provider.Save, Provider, Name)
-            if SaveOk and Success then
-                QuickNotify(string.format("Saved config %q", Name))
-                QuickSearch.Text = ""
-                if Provider.RefreshConfigUI then
-                    pcall(Provider.RefreshConfigUI)
-                end
-            else
-                QuickNotify(string.format("Failed to save config: %s", tostring(if SaveOk then Err else Success)))
-            end
-            RefreshQuickList()
-        end))
-
-        --// Clipboard: copies the current settings as JSON
-        Library:GiveSignal(QuickCopyButton.MouseButton1Click:Connect(function()
-            local Provider = Library.QuickConfigProvider
-            if not (Provider and Provider.SaveJSON) then
-                return
-            end
-            local Ok, Data, Success, Err = pcall(Provider.SaveJSON, Provider)
-            if not (Ok and Success) then
-                QuickNotify(string.format("Failed to export config: %s", tostring(if Ok then Err else Data)))
-                return
-            end
-            local Clipboard = (getgenv and getgenv().setclipboard) or rawget(_G, "setclipboard")
-            if typeof(Clipboard) == "function" then
-                Clipboard(Data)
-                QuickNotify("Copied the current config to your clipboard")
-            else
-                QuickNotify("Clipboard isn't available here")
-            end
-        end))
-
-        CloseQuickConfig = function()
-            QuickMenu.Visible = false
-        end
-        ToggleQuickConfig = function()
-            if QuickMenu.Visible then
-                CloseQuickConfig()
-                return
-            end
-            CloseTabPicker()
-            RefreshQuickList()
-            QuickMenu.Visible = true
-        end
-        Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input)
-            if not QuickMenu.Visible then
-                return
-            end
-            if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-            local Position = Vector2.new(Input.Position.X, Input.Position.Y)
-            local P, S = QuickMenu.AbsolutePosition, QuickMenu.AbsoluteSize
-            local B, BS = FolderButton.AbsolutePosition, FolderButton.AbsoluteSize
-            local InMenu = Position.X >= P.X and Position.X <= P.X + S.X and Position.Y >= P.Y and Position.Y <= P.Y + S.Y
-            local InButton = Position.X >= B.X and Position.X <= B.X + BS.X and Position.Y >= B.Y and Position.Y <= B.Y + BS.Y
-            if not (InMenu or InButton) then
-                CloseQuickConfig()
-            end
-        end))
-
-        --// Clicking anywhere outside the picker closes it
-        local function IsInside(Gui: GuiObject, Position: Vector2): boolean
-            local P, S = Gui.AbsolutePosition, Gui.AbsoluteSize
-            return Position.X >= P.X and Position.X <= P.X + S.X and Position.Y >= P.Y and Position.Y <= P.Y + S.Y
-        end
-        Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input)
-            if not TabPickerMenu.Visible then
-                return
-            end
-            if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-            local Position = Vector2.new(Input.Position.X, Input.Position.Y)
-            if not (IsInside(TabPickerMenu, Position) or IsInside(TabPicker, Position)) then
-                CloseTabPicker()
-            end
-        end))
-
         --// Tabs \\--
         Tabs = New("ScrollingFrame", {
             AutomaticCanvasSize = Enum.AutomaticSize.X,
@@ -17363,19 +16746,144 @@ function Library:CreateWindow(WindowInfo)
             Parent = Tabs,
         })
 
-        --// Container \\--
-        --// The top tab strip gets whatever the right cluster leaves on the first header row
-        local function FitTopTabs()
-            if WindowInfo.TabLayout == "Side" then
-                return
-            end
-            local RightWidth = RightWrapper.AbsoluteSize.X / Library.DPIScale
-            Tabs.Position = UDim2.fromOffset(HeaderRightX, (HeaderRowHeight - TabBarHeight) / 2)
-            Tabs.Size = UDim2.new(1, -HeaderRightX - WindowPadding - (if RightWidth > 0 then RightWidth + 10 else 0), 0, TabBarHeight)
+        --// Fades out the bottom of the box while there are more tabs to scroll down to
+        local TabsFade = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            BackgroundColor3 = "MainColor",
+            BorderSizePixel = 0,
+            Size = UDim2.fromOffset(SearchWidth, 36),
+            Visible = false,
+            ZIndex = 3,
+            Parent = MainFrame,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = TabsFade,
+            })
+        )
+        New("UIGradient", {
+            Rotation = 90,
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.8, 0.1),
+                NumberSequenceKeypoint.new(1, 0),
+            }),
+            Parent = TabsFade,
+        })
+
+        --// Small arrow on the fade: says "more below", and scrolls down when clicked
+        local TabsArrow = New("TextButton", {
+            AnchorPoint = Vector2.new(0.5, 1),
+            AutoButtonColor = false,
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0.5, 0, 1, -1),
+            Size = UDim2.fromOffset(20, 20),
+            Text = "",
+            ZIndex = 4,
+            Parent = TabsFade,
+        })
+        local TabsArrowIcon = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            ImageColor3 = "FontColor",
+            ImageTransparency = 0.35,
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(14, 14),
+            ZIndex = 5,
+            Parent = TabsArrow,
+        })
+        local TabsArrowGlyph = Library:GetIcon("chevron-down")
+        if TabsArrowGlyph then
+            Library:ApplyLucideIcon(TabsArrowIcon, TabsArrowGlyph)
         end
-        FitTopTabsBounds = FitTopTabs
-        Library:GiveSignal(RightWrapper:GetPropertyChangedSignal("AbsoluteSize"):Connect(FitTopTabs))
-        FitTopTabs()
+        Library:GiveSignal(TabsArrow.MouseButton1Click:Connect(function()
+            local Max = math.max(0, Tabs.AbsoluteCanvasSize.Y - Tabs.AbsoluteWindowSize.Y)
+            local Target = math.min(Max, Tabs.CanvasPosition.Y + Tabs.AbsoluteWindowSize.Y * 0.6)
+            TweenService:Create(Tabs, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                CanvasPosition = Vector2.new(0, Target),
+            }):Play()
+        end))
+
+        local function LayoutTabsBox()
+            local Scale = Library.DPIScale
+            local Wanted = TabsListLayout.AbsoluteContentSize.Y / Scale + 6
+            local Room = Tabs.AbsoluteSize.Y / Scale
+            TabsBox.Size = UDim2.fromOffset(SearchWidth, math.ceil(math.min(Wanted, Room)))
+            TabsBox.Visible = Wanted > 6
+
+            local Below = Wanted - Room - Tabs.CanvasPosition.Y / Scale
+            TabsFade.Position = UDim2.fromOffset(WindowPadding, TabsBox.Position.Y.Offset + math.floor(Room))
+            TabsFade.Visible = WindowInfo.TabLayout == "Side" and Tabs.Visible and Below > 4
+        end
+        Library:GiveSignal(Tabs:GetPropertyChangedSignal("CanvasPosition"):Connect(LayoutTabsBox))
+        Library:GiveSignal(Tabs:GetPropertyChangedSignal("Visible"):Connect(LayoutTabsBox))
+        Library:GiveSignal(TabsListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(LayoutTabsBox))
+        Library:GiveSignal(Tabs:GetPropertyChangedSignal("AbsoluteSize"):Connect(LayoutTabsBox))
+
+        --// Container \\--
+        --// Header layout: side puts the search box in the right cluster and sub-tabs on its left;
+        --// top keeps search under the title and gives the tab strip what the right cluster leaves
+        LayoutHeader = function()
+            local Side = WindowInfo.TabLayout == "Side"
+            if Side then
+                --// Shrinks on narrow windows so the sub-tabs keep some room
+                local HeaderWidth = TopBar.AbsoluteSize.X / Library.DPIScale - HeaderRightX - WindowPadding
+                SearchBox.Size = UDim2.fromOffset(math.clamp(math.floor(HeaderWidth * 0.3), 110, 190), 30)
+                SearchBox.Parent = RightWrapper
+            else
+                SearchBox.Parent = TopBar
+                SearchBox.Position = UDim2.fromOffset(WindowPadding, HeaderRowHeight)
+                SearchBox.Size = UDim2.fromOffset(SearchWidth, 34)
+            end
+
+            local RightWidth = RightWrapper.AbsoluteSize.X / Library.DPIScale
+            local StripPosition = UDim2.fromOffset(HeaderRightX, (HeaderRowHeight - TabBarHeight) / 2)
+            local StripSize = UDim2.new(1, -HeaderRightX - WindowPadding - (if RightWidth > 0 then RightWidth + 10 else 0), 0, TabBarHeight)
+            if not Side then
+                Tabs.Position = StripPosition
+                Tabs.Size = StripSize
+            end
+
+            for _, Tab in Library.Tabs do
+                if Tab.SubTabStrip then
+                    Tab.SubTabStroke.Enabled = Side
+                    Tab.SubTabStrip.BackgroundTransparency = if Side then 0 else 1
+                    Tab.SubTabPadding.PaddingLeft = UDim.new(0, if Side then 3 else 2)
+                    Tab.SubTabPadding.PaddingRight = UDim.new(0, if Side then 3 else 2)
+
+                    local HolderTop = TabBarHeight + 6
+                    if Side then
+                        --// The box hugs its pills beside the search bar, or takes its own row above the
+                        --// content when they don't all fit there
+                        local Height = TabBarHeight + 2
+                        local HeaderRoom = (TopBar.AbsoluteSize.X - RightWrapper.AbsoluteSize.X) / Library.DPIScale - HeaderRightX - WindowPadding - 10
+                        local Wanted = math.ceil(Tab.SubTabLayout.AbsoluteContentSize.X / Library.DPIScale) + 6
+                        if Wanted <= HeaderRoom then
+                            HolderTop = 0
+                            Tab.SubTabStrip.Parent = TopBar
+                            Tab.SubTabStrip.Position = UDim2.fromOffset(HeaderRightX, (HeaderRowHeight - Height) / 2)
+                            Tab.SubTabStrip.Size = UDim2.fromOffset(Wanted, Height)
+                        else
+                            local RowRoom = TopBar.AbsoluteSize.X / Library.DPIScale - Container.Position.X.Offset - WindowPadding - 4
+                            HolderTop = Height + 6
+                            Tab.SubTabStrip.Parent = Container
+                            Tab.SubTabStrip.Position = UDim2.fromOffset(2, 1)
+                            Tab.SubTabStrip.Size = UDim2.fromOffset(math.min(Wanted, math.max(RowRoom, 0)), Height)
+                        end
+                    else
+                        Tab.SubTabStrip.Parent = Container
+                        Tab.SubTabStrip.Position = UDim2.fromOffset(0, 0)
+                        Tab.SubTabStrip.Size = UDim2.new(1, 0, 0, TabBarHeight)
+                    end
+                    Tab.SubHolder.Position = UDim2.fromOffset(0, HolderTop)
+                    Tab.SubHolder.Size = UDim2.new(1, 0, 1, -HolderTop)
+                end
+            end
+        end
+        Library:GiveSignal(RightWrapper:GetPropertyChangedSignal("AbsoluteSize"):Connect(LayoutHeader))
+        Library:GiveSignal(TopBar:GetPropertyChangedSignal("AbsoluteSize"):Connect(LayoutHeader))
 
         Container = New("Frame", {
             BackgroundTransparency = 1,
@@ -17385,6 +16893,7 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, -WindowPadding * 2, 1, -ContentTop - FooterHeight),
             Parent = MainFrame,
         })
+        LayoutHeader()
 
         --// Bottom Bar \\--
         local BottomBar = New("Frame", {
@@ -17468,7 +16977,7 @@ function Library:CreateWindow(WindowInfo)
     end
 
     --// Window Table \\--
-    local Window = { Discord = (nil :: any) } --// Discord: the built-in tab, filled in at the end
+    local Window = { Discord = (nil :: any), Home = (nil :: any) } --// the built-in tabs, filled in at the end
     local Fading = false
 
     local function SetUICorner(UICorner, Corner, HalfValue)
@@ -17741,10 +17250,10 @@ function Library:CreateWindow(WindowInfo)
         local Side = WindowInfo.TabLayout == "Side"
         Entry.Button.AutomaticSize = if Side then Enum.AutomaticSize.None else Enum.AutomaticSize.X
         Entry.Button.Size = if Side then UDim2.new(1, 0, 0, TabBarHeight) else UDim2.fromOffset(0, TabBarHeight - 4)
-        if Entry.Bar then
-            Entry.Bar.Visible = Side
-            Entry.Padding.PaddingLeft = UDim.new(0, if Side then 2 else 11)
-        end
+        Entry.Padding.PaddingLeft = UDim.new(0, if Side then 10 else 11)
+        Entry.Gradient.Enabled = Side
+        Entry.Stroke.Enabled = not Side
+        Entry.Button.BackgroundColor3 = Library.Registry[Entry.Button].BackgroundColor3()
         if Entry.Refresh then
             Entry.Refresh()
         end
@@ -17772,21 +17281,30 @@ function Library:CreateWindow(WindowInfo)
         WindowInfo.TabLayout = Layout
 
         --// Side column starts a gap below the header so the first button's outline isn't clipped
-        local SideTop = HeaderHeight + 8
+        local SideTop = HeaderRowHeight + 8
         local Side = Layout == "Side"
         local SidebarShown = Side and not Window.SidebarHidden
         SidebarPanel.Visible = SidebarShown
         --// The profile card takes the footer's left corner while the sidebar is showing
         ProfileCard.Visible = WindowInfo.ShowProfile ~= false
         FooterLeftLabel.Visible = not (SidebarShown and ProfileCard.Visible)
-        FolderButton.Visible = Side
-        TabPicker.Visible = Side
-        CloseTabPicker()
-        CloseQuickConfig()
+        LayoutHeader()
         Tabs.Visible = not Side or SidebarShown
         if Side then
             Tabs.AutomaticCanvasSize = Enum.AutomaticSize.Y
             Tabs.ScrollingDirection = Enum.ScrollingDirection.Y
+
+            --// Home gets its own row above the tab box
+            local HomeButton = Window.Home and not Window.Home.Destroyed and Window.Home.Button
+            HomeSlot.Visible = HomeButton ~= nil and HomeButton ~= false and HomeButton.Visible
+            if HomeButton then
+                HomeButton.Parent = HomeSlot
+            end
+            if HomeSlot.Visible then
+                SideTop += TabBarHeight + 6
+            end
+
+            TabsBox.Position = UDim2.fromOffset(WindowPadding, SideTop)
             Tabs.Position = UDim2.fromOffset(WindowPadding, SideTop)
             local ShowProfile = ProfileCard.Visible
             local ProfileSpace = if ShowProfile then ProfileHeight + WindowPadding + 8 else FooterHeight
@@ -17798,24 +17316,31 @@ function Library:CreateWindow(WindowInfo)
                 PinnedButton.Parent = PinnedSlot
             end
             if PinnedSlot.Visible then
-                PinnedSlot.Position = UDim2.new(0, WindowPadding, 1, -ProfileSpace)
+                PinnedSlot.Position = UDim2.new(0, WindowPadding + 3, 1, -ProfileSpace)
                 ProfileSpace += TabBarHeight + 6
             end
 
             Tabs.Size = UDim2.new(0, SearchWidth, 1, -SideTop - ProfileSpace)
             TabsListLayout.FillDirection = Enum.FillDirection.Vertical
             TabsListLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-            TabsPadding.PaddingTop = UDim.new(0, 1)
-            TabsPadding.PaddingBottom = UDim.new(0, 1)
+            TabsPadding.PaddingTop = UDim.new(0, 3)
+            TabsPadding.PaddingBottom = UDim.new(0, 3)
+            TabsPadding.PaddingLeft = UDim.new(0, 3)
+            TabsPadding.PaddingRight = UDim.new(0, 3)
             local Left = if SidebarShown then HeaderRightX else WindowPadding
-            Container.Position = UDim2.fromOffset(Left, ContentTop)
-            Container.Size = UDim2.new(1, -Left - WindowPadding, 1, -ContentTop - FooterHeight)
+            Container.Position = UDim2.fromOffset(Left, SideContentTop)
+            Container.Size = UDim2.new(1, -Left - WindowPadding, 1, -SideContentTop - FooterHeight)
         else
             local PinnedButton = Window.Discord and Window.Discord.Button
             if PinnedButton then
                 PinnedButton.Parent = Tabs
             end
             PinnedSlot.Visible = false
+            local HomeButton = Window.Home and not Window.Home.Destroyed and Window.Home.Button
+            if HomeButton then
+                HomeButton.Parent = Tabs
+            end
+            HomeSlot.Visible = false
 
             Tabs.AutomaticCanvasSize = Enum.AutomaticSize.X
             Tabs.ScrollingDirection = Enum.ScrollingDirection.X
@@ -17823,9 +17348,10 @@ function Library:CreateWindow(WindowInfo)
             TabsListLayout.VerticalAlignment = Enum.VerticalAlignment.Center
             TabsPadding.PaddingTop = UDim.new(0, 0)
             TabsPadding.PaddingBottom = UDim.new(0, 0)
+            TabsPadding.PaddingLeft = UDim.new(0, 1)
+            TabsPadding.PaddingRight = UDim.new(0, 1)
             Container.Position = UDim2.fromOffset(WindowPadding, ContentTop)
             Container.Size = UDim2.new(1, -WindowPadding * 2, 1, -ContentTop - FooterHeight)
-            FitTopTabsBounds()
         end
         Tabs.CanvasPosition = Vector2.zero
 
@@ -17855,7 +17381,7 @@ function Library:CreateWindow(WindowInfo)
         return WindowInfo.TabLayout
     end
 
-    --// Folder button: hides the side column so the content gets the full width
+    --// Hides the side column so the content gets the full width
     function Window:SetSidebarVisible(Visible: boolean)
         Window.SidebarHidden = Visible == false
         Window:SetTabLayout(WindowInfo.TabLayout)
@@ -17879,42 +17405,37 @@ function Library:CreateWindow(WindowInfo)
         Window:SetTabLayout(WindowInfo.TabLayout)
     end
 
-    --// The folder button's quick config menu talks to this (SaveManager registers itself).
-    --// Provider needs RefreshConfigList(), Save(Name), Load(Name); SaveJSON() and RefreshConfigUI() are optional.
-    function Window:SetQuickConfig(Provider: any)
-        Library.QuickConfigProvider = Provider
-        CloseQuickConfig()
-    end
+    --// The quick config menu was removed; kept as a no-op for scripts and addons that still call it
+    function Window:SetQuickConfig(_Provider: any) end
 
     function Window:IsSidebarVisible(): boolean
         return not Window.SidebarHidden
     end
 
-    ToggleSidebarCallback = function()
-        Window:SetSidebarVisible(Window.SidebarHidden == true)
-    end
-
-    function Window:ShowTabInfo(Name, Description, ParentName)
-        local function Escape(Text)
-            return (tostring(Text or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-        end
-        local Bright = '<font color="#' .. Library.Scheme.FontColor:ToHex() .. '">'
-        CurrentTabLabel.Text = if ParentName and ParentName ~= ""
-            then Bright .. Escape(ParentName) .. "</font>  ›  " .. Escape(Name)
-            else Bright .. Escape(Name) .. "</font>"
-        TabPickerLabel.Text = tostring(Name or "")
-        CloseTabPicker()
+    function Window:ShowTabInfo(_Name, Description)
         CurrentTabDescription.Text = Description or ""
         RefreshWindowTitleSize()
     end
 
     function Window:HideTabInfo() end
 
+    --// The active tab's label goes bold in the sidebar and in sub-tab boxes
+    local function SetTabWeight(Label, Selected: boolean, Sub: boolean?)
+        local Weight = if Selected and (Sub or WindowInfo.TabLayout == "Side") then "FontBold" else "FontMedium"
+        Library.Registry[Label].FontFace = Weight
+        Label.FontFace = GetSchemeValue(Weight)
+    end
+
     --// Tab strip pill: icon + label, filled and outlined while active
     local function CreateTabButton(Name, Icon, Order, Parent, ButtonParent)
         local TabButton = New("TextButton", {
             AutomaticSize = Enum.AutomaticSize.X,
-            BackgroundColor3 = "MainColor",
+            BackgroundColor3 = function()
+                if Parent or WindowInfo.TabLayout == "Side" then
+                    return Library.Scheme.OutlineColor:Lerp(Library.Scheme.FontColor, 0.1)
+                end
+                return Library.Scheme.MainColor
+            end,
             BackgroundTransparency = 1,
             Size = UDim2.fromOffset(0, TabBarHeight - 4),
             Text = "",
@@ -17928,6 +17449,12 @@ function Library:CreateWindow(WindowInfo)
                 Parent = TabButton,
             })
         )
+        --// Sidebar and sub-tab pills are raised: lighter along the top, fading darker towards the bottom
+        local TabGradient = New("UIGradient", {
+            Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150)),
+            Rotation = 90,
+            Parent = TabButton,
+        })
         local TabStroke = New("UIStroke", {
             Color = "OutlineColor",
             Transparency = 1,
@@ -17946,24 +17473,6 @@ function Library:CreateWindow(WindowInfo)
             VerticalAlignment = Enum.VerticalAlignment.Center,
             Parent = TabButton,
         })
-
-        --// Accent bar on the left of the active tab (side layout only); it grows out of the
-        --// middle while the tab is being selected, so the switch reads as one movement
-        local TabBar = if Parent then nil else New("Frame", {
-            BackgroundColor3 = "AccentColor",
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            LayoutOrder = -1,
-            Size = UDim2.fromOffset(3, 0),
-            Visible = false,
-            Parent = TabButton,
-        })
-        if TabBar then
-            New("UICorner", {
-                CornerRadius = UDim.new(1, 0),
-                Parent = TabBar,
-            })
-        end
 
         local TabIcon
         if Icon then
@@ -17994,13 +17503,14 @@ function Library:CreateWindow(WindowInfo)
             Label = TabLabel,
             Padding = ButtonPadding,
             Icon = TabIcon,
-            Bar = TabBar,
+            Gradient = TabGradient,
+            Stroke = TabStroke,
             Sub = Parent ~= nil,
         }
         table.insert(Library.TabButtons, Entry)
         ApplyTabButtonLayout(Entry)
 
-        return TabButton, TabLabel, TabIcon, TabStroke, TabBar, Entry
+        return TabButton, TabLabel, TabIcon, TabStroke, Entry
     end
 
     function Window:AddCategory(Info)
@@ -18223,7 +17733,6 @@ function Library:CreateWindow(WindowInfo)
         local TabLabel
         local TabIcon
         local TabStroke
-        local TabBar
         local _TabEntry
 
         local TabContainer
@@ -18232,7 +17741,7 @@ function Library:CreateWindow(WindowInfo)
 
         Icon = Library:GetCustomIcon(Icon)
         do
-            TabButton, TabLabel, TabIcon, TabStroke, TabBar, _TabEntry =
+            TabButton, TabLabel, TabIcon, TabStroke, _TabEntry =
                 CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabStrip, Category and Category.Items)
 
             --// Tab Container \\--
@@ -18348,6 +17857,9 @@ function Library:CreateWindow(WindowInfo)
             SubTabs = {},
             ActiveSubTab = nil,
             SubTabStrip = nil :: ScrollingFrame?,
+            SubTabLayout = nil :: UIListLayout?,
+            SubTabPadding = nil :: UIPadding?,
+            SubTabStroke = nil :: UIStroke?,
             SubHolder = nil :: Frame?,
         }
 
@@ -19455,19 +18967,9 @@ function Library:CreateWindow(WindowInfo)
                 NewTween:Play()
             end
 
-            --// The side column marks the active tab with an accent bar instead of a filled pill
-            local Side = TabBar and WindowInfo.TabLayout == "Side"
-            local Pill = Selected and not Side
-
-            Tween(TabButton, { BackgroundTransparency = Pill and 0 or 1 })
-            Tween(TabStroke, { Transparency = Pill and 0 or 1 })
-
-            if TabBar then
-                Tween(TabBar, {
-                    BackgroundTransparency = Selected and 0 or 1,
-                    Size = UDim2.fromOffset(3, Selected and 18 or 0),
-                })
-            end
+            Tween(TabButton, { BackgroundTransparency = Selected and 0 or 1 })
+            Tween(TabStroke, { Transparency = if Selected and not ParentTab then 0 else 1 })
+            SetTabWeight(TabLabel, Selected, ParentTab ~= nil)
 
             Tween(TabLabel, { TextTransparency = Selected and 0 or 0.5 })
             Tween(TabIcon, { ImageTransparency = Selected and 0 or 0.5 })
@@ -19500,7 +19002,7 @@ function Library:CreateWindow(WindowInfo)
 
             Tab:SetSelected(true)
 
-            Window:ShowTabInfo(Name, Description, if ParentTab then ParentTab.Name elseif Category then Category.Name else nil)
+            Window:ShowTabInfo(Name, Description)
 
             Library:PlayTabAnimation(Tab, true)
             Tab:RefreshSides()
@@ -19526,11 +19028,14 @@ function Library:CreateWindow(WindowInfo)
             Library.ActiveTab = nil
         end
 
-        --// Adds a tab inside this one; its button sits in a strip above the content while this tab is open
+        --// Adds a tab inside this one; its button sits in the header (side layout) or above the content (top layout)
         function Tab:AddSubTab(...)
             if not Tab.SubTabStrip then
                 Tab.SubTabStrip = New("ScrollingFrame", {
                     AutomaticCanvasSize = Enum.AutomaticSize.X,
+                    BackgroundColor3 = function()
+                        return Library.Scheme.BackgroundColor:Lerp(Color3.new(), 0.35)
+                    end,
                     BackgroundTransparency = 1,
                     CanvasSize = UDim2.fromScale(0, 0),
                     ScrollBarImageTransparency = 1,
@@ -19540,18 +19045,36 @@ function Library:CreateWindow(WindowInfo)
                     Visible = false,
                     Parent = Container,
                 })
-                New("UIListLayout", {
+                table.insert(
+                    Library.Corners,
+                    New("UICorner", {
+                        CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                        Parent = Tab.SubTabStrip,
+                    })
+                )
+                Tab.SubTabStroke = New("UIStroke", {
+                    Color = "OutlineColor",
+                    Enabled = false,
+                    Transparency = 0.6,
+                    Parent = Tab.SubTabStrip,
+                })
+                Tab.SubTabLayout = New("UIListLayout", {
                     FillDirection = Enum.FillDirection.Horizontal,
-                    Padding = UDim.new(0, math.max(TabButtonsStyle.Gap, 4)),
+                    Padding = UDim.new(0, 2),
                     SortOrder = Enum.SortOrder.LayoutOrder,
                     VerticalAlignment = Enum.VerticalAlignment.Center,
                     Parent = Tab.SubTabStrip,
                 })
-                New("UIPadding", {
+                Tab.SubTabPadding = New("UIPadding", {
                     PaddingLeft = UDim.new(0, 2),
                     PaddingRight = UDim.new(0, 2),
                     Parent = Tab.SubTabStrip,
                 })
+
+                table.insert(
+                    Tab.Connections,
+                    Tab.SubTabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(LayoutHeader)
+                )
 
                 Tab.SubHolder = New("Frame", {
                     BackgroundTransparency = 1,
@@ -19578,6 +19101,7 @@ function Library:CreateWindow(WindowInfo)
 
             local SubTab = Window:AddTab(Info)
             table.insert(Tab.SubTabs, SubTab)
+            LayoutHeader()
 
             --// The parent was showing its own (empty) page; move onto the new sub-tab
             if Library.ActiveTab == Tab then
@@ -19732,12 +19256,11 @@ function Library:CreateWindow(WindowInfo)
         local TabLabel
         local TabIcon
         local TabStroke
-        local TabBar
         local TabContainer
 
         Icon = Library:GetCustomIcon(Icon)
         do
-            TabButton, TabLabel, TabIcon, TabStroke, TabBar = CreateTabButton(Name, Icon, Order)
+            TabButton, TabLabel, TabIcon, TabStroke = CreateTabButton(Name, Icon, Order)
 
             TabContainer = New("ScrollingFrame", {
                 AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -20994,18 +20517,9 @@ function Library:CreateWindow(WindowInfo)
                 NewTween:Play()
             end
 
-            local Side = TabBar and WindowInfo.TabLayout == "Side"
-            local Pill = Selected and not Side
-
-            Tween(TabButton, { BackgroundTransparency = Pill and 0 or 1 })
-            Tween(TabStroke, { Transparency = Pill and 0 or 1 })
-
-            if TabBar then
-                Tween(TabBar, {
-                    BackgroundTransparency = Selected and 0 or 1,
-                    Size = UDim2.fromOffset(3, Selected and 18 or 0),
-                })
-            end
+            Tween(TabButton, { BackgroundTransparency = Selected and 0 or 1 })
+            Tween(TabStroke, { Transparency = Selected and 0 or 1 })
+            SetTabWeight(TabLabel, Selected)
 
             Tween(TabLabel, { TextTransparency = Selected and 0 or 0.5 })
             if TabIcon then
@@ -21046,6 +20560,10 @@ function Library:CreateWindow(WindowInfo)
 
             if not Visible and Library.ActiveTab == Tab then
                 Tab:Hide()
+            end
+
+            if Window.Home == Tab then
+                Window:SetTabLayout(Window:GetTabLayout())
             end
         end
 
@@ -21102,6 +20620,9 @@ function Library:CreateWindow(WindowInfo)
             Library.Tabs[Tab.Key or Name] = nil
             if Library.HomeTab == Tab then
                 Library.HomeTab = nil
+            end
+            if Window.Home == Tab and not Library.Unloaded then
+                Window:SetTabLayout(Window:GetTabLayout())
             end
         end
 
@@ -21707,6 +21228,7 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0,
             }):Play()
+            SetTabWeight(TabLabel, true)
 
             if TabIcon then
                 TweenIcon(TabIcon, { ImageTransparency = 0 })
@@ -21736,6 +21258,7 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0.5,
             }):Play()
+            SetTabWeight(TabLabel, false)
 
             if TabIcon then
                 TweenIcon(TabIcon, { ImageTransparency = 0.5 })
@@ -21911,6 +21434,7 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0,
             }):Play()
+            SetTabWeight(TabLabel, true)
 
             if TabIcon then
                 TweenIcon(TabIcon, { ImageTransparency = 0 })
@@ -21941,6 +21465,7 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0.5,
             }):Play()
+            SetTabWeight(TabLabel, false)
 
             if TabIcon then
                 TweenIcon(TabIcon, { ImageTransparency = 0.5 })
@@ -23351,6 +22876,9 @@ function Library:CreateWindow(WindowInfo)
             Info.Enabled = nil
 
             Window.Home = Window:AddHomeTab(Info)
+
+            --// Re-run the layout so the pinned row picks the tab button up
+            Window:SetTabLayout(Window:GetTabLayout())
         end
     end
 
