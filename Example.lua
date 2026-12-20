@@ -546,6 +546,17 @@ local Collapsed = Tabs.Layout:AddGroupbox({
 })
 Collapsed:AddLabel("Hidden until you expand me.", true)
 
+-- PoppedOut starts the box outside the window, at its own screen position
+local Floating = Tabs.Layout:AddGroupbox({
+	Side = "Left",
+	Name = "Floating Groupbox",
+	IconName = "picture-in-picture-2",
+	PoppedOut = true,
+	PopOutPosition = UDim2.fromOffset(40, 200),
+	PopOutWidth = 240,
+})
+Floating:AddLabel("Drag me back into the window to dock me.", true)
+
 -- Tabboxes hold several pages in one box
 local Tabbox = Tabs.Layout:AddTabbox({ Side = "Right" })
 

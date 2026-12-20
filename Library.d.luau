@@ -1286,6 +1286,7 @@ export type Groupbox = BaseGroupbox & {
     PopOutPlaceholder: Frame?,
     PopOutMaxHeight: number?,
     PopOutWidth: number?,
+    PopOutPosition: UDim2?,
     BoxHolder: Frame,
     Holder: Frame,
     Container: ScrollingFrame,
@@ -1382,6 +1383,8 @@ export type GroupboxInfo = {
     PopOut: boolean?,
     MaxPopOutHeight: number?,
     PopOutWidth: number?,
+    PoppedOut: boolean?,
+    PopOutPosition: UDim2?,
 }
 
 export type TabInfo = {
@@ -1427,6 +1430,8 @@ export type Tab = {
             PopOut: boolean?,
             MaxPopOutHeight: number?,
             PopOutWidth: number?,
+            PoppedOut: boolean?,
+            PopOutPosition: UDim2?,
             MaxHeight: number?,
         }
     ) -> Groupbox,

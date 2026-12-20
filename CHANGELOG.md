@@ -1,3 +1,10 @@
+## 20.12.2026
+
+```diff
+[changes]
++ Groupboxes can start popped out: AddGroupbox({ PoppedOut = true, PopOutPosition = UDim2.fromOffset(40, 200) }); a loaded config still restores the user's own layout
+```
+
 ## 19.12.2026
 
 ```diff

@@ -518,6 +518,8 @@ local Templates = {
         PopOut = true,
         MaxPopOutHeight = nil,
         PopOutWidth = nil,
+        PoppedOut = false, --// starts popped out of the window
+        PopOutPosition = nil, --// where it sits on screen when popped out by default or through SetPoppedOut
         MaxHeight = nil, --// caps the body height; content past it scrolls inside the box
     },
     Tabbox = {
@@ -3304,6 +3306,7 @@ function Library:MakeBoxPopOut(Box: any, Options: {
     After: (() -> ())?,
     MaxPopOutHeight: number?,
     PopOutWidth: number?,
+    PopOutPosition: UDim2?,
 })
     Box.PoppedOut = false
     Box.PopOutEnabled = Options.Enabled ~= false
@@ -3311,6 +3314,7 @@ function Library:MakeBoxPopOut(Box: any, Options: {
     Box.PopOutPlaceholder = nil
     Box.PopOutMaxHeight = if typeof(Options.MaxPopOutHeight) == "number" then Options.MaxPopOutHeight else nil
     Box.PopOutWidth = if typeof(Options.PopOutWidth) == "number" then Options.PopOutWidth else nil
+    Box.PopOutPosition = Options.PopOutPosition
 
     if not Box.PopOutEnabled then
         function Box:SetPoppedOut(_Value: boolean, _SetPoppedOut: UDim2) end
@@ -3485,7 +3489,8 @@ function Library:MakeBoxPopOut(Box: any, Options: {
             end
 
             local DockedWidth = Holder.AbsoluteSize.X / Library.DPIScale
-            if DockedWidth < 50 then
+            local NeedsDockedWidth = DockedWidth < 50
+            if NeedsDockedWidth then
                 DockedWidth = 200
             end
             Box.PopOutDockedWidth = math.max(50, math.floor(DockedWidth + 0.5))
@@ -3500,7 +3505,7 @@ function Library:MakeBoxPopOut(Box: any, Options: {
                 Active = true,
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
-                Position = FloatPosition or UDim2.fromOffset(
+                Position = FloatPosition or Box.PopOutPosition or UDim2.fromOffset(
                     AbsolutePosition.X / Library.DPIScale,
                     AbsolutePosition.Y / Library.DPIScale
                 ),
@@ -3535,6 +3540,25 @@ function Library:MakeBoxPopOut(Box: any, Options: {
             Float:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
                 Box:Resize()
             end)
+
+            --// Popped out before the column was laid out: take its real width once it is known
+            if NeedsDockedWidth then
+                local CurrentFloat = Float
+                local WidthChanged; WidthChanged = Placeholder:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+                    if Float ~= CurrentFloat or not Placeholder then
+                        return
+                    end
+
+                    local ColumnWidth = Placeholder.AbsoluteSize.X / Library.DPIScale
+                    if ColumnWidth < 50 then
+                        return
+                    end
+
+                    WidthChanged:Disconnect()
+                    Box.PopOutDockedWidth = math.floor(ColumnWidth + 0.5)
+                    ApplyPopOutWidth()
+                end)
+            end
 
             if Options.After then
                 Options.After()
@@ -3716,7 +3740,11 @@ function Library:MakeBoxPopOut(Box: any, Options: {
                 return
             end
 
-            Box:SetPoppedOut(true)
+            --// Start from the docked spot so the box stays under the cursor
+            Box:SetPoppedOut(true, UDim2.fromOffset(
+                Holder.AbsolutePosition.X / Library.DPIScale,
+                Holder.AbsolutePosition.Y / Library.DPIScale
+            ))
             if not Float then
                 return
             end
@@ -18617,6 +18645,7 @@ function Library:CreateWindow(WindowInfo)
 
         function Tab:AddGroupbox(Info)
             Info = Library:Validate(Info, Templates.Groupbox)
+            assert(Info.PopOutPosition == nil or typeof(Info.PopOutPosition) == "UDim2", "PopOutPosition must be a UDim2 or nil")
 
             if typeof(Info.Side) == "string" then
                 local lowerSide = string.lower(Info.Side)
@@ -18941,6 +18970,7 @@ function Library:CreateWindow(WindowInfo)
                 Enabled = Info.PopOut ~= false,
                 MaxPopOutHeight = Info.MaxPopOutHeight,
                 PopOutWidth = Info.PopOutWidth,
+                PopOutPosition = Info.PopOutPosition,
 
                 Header = GroupboxTop,
                 Children = function()
@@ -19077,6 +19107,11 @@ function Library:CreateWindow(WindowInfo)
 
             if Info.DisableCollapsing ~= true and Info.Collapsed == true then
                 Groupbox:SetCollapsed(true)
+            end
+
+            if Info.PoppedOut == true then
+                --// The column may not be laid out yet, so there is no docked spot to fall back to
+                Groupbox:SetPoppedOut(true, Info.PopOutPosition or UDim2.fromOffset(6, 6))
             end
 
             return Groupbox
