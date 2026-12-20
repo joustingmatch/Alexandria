@@ -17771,6 +17771,9 @@ function Library:CreateWindow(WindowInfo)
             Strip.Size = UDim2.new(0, FromWidth, 0, Strip.Size.Y.Offset)
             Tab.StripSizeTween = TweenService:Create(Strip, Info, { Size = Tab.StripSize })
             Tab.StripSizeTween:Play()
+            --// This box may have faded out on an earlier switch, and a handover doesn't fade it back in
+            Strip.BackgroundTransparency = 0
+            Tab.SubTabStroke.Transparency = 0.6
         end
         for _, Fade in GetStripFades(Tab, FromWidth == nil) do
             Fade[1][Fade[2]] = 1
