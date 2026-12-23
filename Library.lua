@@ -17574,6 +17574,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         for _, Tab in Library.Tabs do
+            if not Tab.Tabboxes then continue end
             for _, Tabbox in Tab.Tabboxes do
                 Tabbox:UpdateCorners()
             end
