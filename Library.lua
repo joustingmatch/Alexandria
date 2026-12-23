@@ -12506,6 +12506,7 @@ do
             AutoScroll = Info.AutoScroll == true,
             Striped = Info.Striped ~= false,
             ShowHeader = Info.ShowHeader ~= false,
+            Wrap = Info.Wrap ~= false,
             OnRowClick = Info.OnRowClick or Info.Callback,
             Action = if typeof(Info.Action) == "table" then Info.Action else nil,
 
@@ -12772,22 +12773,52 @@ do
             end
         end
 
+        local TotalHeight = 0
         local function UpdateHeight()
             local Count = #Entries
-            local VisibleRows = math.clamp(Count, 1, DataTable.MaxRows)
-            local ScrollHeight = VisibleRows * RowHeight
+            local ScrollHeight = math.clamp(if Count == 0 then RowHeight else TotalHeight, RowHeight, DataTable.MaxRows * RowHeight)
             local HeaderSize = if DataTable.ShowHeader then HeaderRowHeight else 0
             local BoxHeight = HeaderSize + ScrollHeight
 
             HeaderFrame.Visible = DataTable.ShowHeader
             Scroller.Position = UDim2.fromOffset(0, HeaderSize)
             Scroller.Size = UDim2.new(1, 0, 0, ScrollHeight)
-            Scroller.CanvasSize = UDim2.fromOffset(0, math.max(Count, 1) * RowHeight)
+            Scroller.CanvasSize = UDim2.fromOffset(0, math.max(TotalHeight, RowHeight))
             Box.Size = UDim2.new(1, 0, 0, BoxHeight)
             Holder.Size = UDim2.new(1, 0, 0, GetTitleHeight() + BoxHeight)
             EmptyLabel.Visible = Count == 0
 
             Groupbox:Resize()
+        end
+
+        --// Wrapped rows grow to fit their tallest cell
+        local function MeasureEntry(Entry)
+            if not DataTable.Wrap then
+                Entry.Height = RowHeight
+                return
+            end
+
+            local BoxWidth = Box.AbsoluteSize.X / math.max(Library.DPIScale, 0.01)
+            if BoxWidth <= 0 then
+                BoxWidth = 300
+            end
+            BoxWidth -= 2
+
+            local Tallest = 0
+            for Index, Column in DataTable.Columns do
+                local Cell = Entry.Cells[Index]
+                if not Cell or Cell.Text == "" then
+                    continue
+                end
+
+                local CellWidth = math.max(Column.SizeScale * BoxWidth + Column.SizeOffset - CellPad * 2, 8)
+                local Ok, _, Height = pcall(Library.GetTextBounds, Library, Cell.Text, Cell.FontFace, Cell.TextSize, CellWidth)
+                if Ok then
+                    Tallest = math.max(Tallest, Height)
+                end
+            end
+
+            Entry.Height = math.max(RowHeight, Tallest + 8)
         end
 
         local function StyleEntry(Entry, Hovered: boolean?)
@@ -12806,11 +12837,15 @@ do
         end
 
         local function LayoutEntries()
+            local Y = 0
             for Index, Entry in Entries do
                 Entry.Index = Index
-                Entry.Frame.Position = UDim2.fromOffset(0, (Index - 1) * RowHeight)
+                Entry.Frame.Position = UDim2.fromOffset(0, Y)
+                Entry.Frame.Size = UDim2.new(1, -2, 0, Entry.Height or RowHeight)
+                Y += Entry.Height or RowHeight
                 StyleEntry(Entry, Entry.Hovered)
             end
+            TotalHeight = Y
         end
 
         local function FillEntry(Entry)
@@ -12824,6 +12859,7 @@ do
                 Cell.Text = Text
                 FillInstance({ TextColor3 = Color }, Cell)
             end
+            MeasureEntry(Entry)
         end
 
         local function DestroyEntry(Entry)
@@ -12866,7 +12902,8 @@ do
                     Size = CellSize(Column),
                     Text = "",
                     TextSize = 12,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextTruncate = if DataTable.Wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
+                    TextWrapped = DataTable.Wrap,
                     TextXAlignment = Column.Align,
                     Parent = Frame,
                 }))
@@ -12997,6 +13034,31 @@ do
             Scroller.CanvasPosition = Canvas
         end
 
+        --// Re-measure wrapped rows once the real width is known or the window changes
+        if DataTable.Wrap then
+            local LastWidth = -1
+            local Pending = false
+            table.insert(DataTable.Connections, Box:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+                local Width = Box.AbsoluteSize.X
+                if Width == LastWidth or Pending then
+                    return
+                end
+                LastWidth = Width
+                Pending = true
+                task.defer(function()
+                    Pending = false
+                    if DataTable.Destroyed then
+                        return
+                    end
+                    for _, Entry in Entries do
+                        MeasureEntry(Entry)
+                    end
+                    LayoutEntries()
+                    UpdateHeight()
+                end)
+            end))
+        end
+
         function DataTable:SetColumns(Columns: { any })
             DataTable.Columns = NormalizeColumns(Columns)
             ComputeActionWidth()
@@ -13071,6 +13133,8 @@ do
                 DataTable.Rows[Index] = Row
             end
             FillEntry(Entry)
+            LayoutEntries()
+            UpdateHeight()
         end
 
         function DataTable:FindRow(Predicate: (Row: any, Index: number) -> boolean): (any, number?)
