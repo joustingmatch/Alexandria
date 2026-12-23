@@ -262,6 +262,7 @@ local Library = {
     AdaptiveBaseSize = Vector2.new(580, 640), --// the window size the adaptive fit is measured against
     DropdownTransitionInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
     KeyPickerTransitionInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    ColorPickerTransitionInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 
     GroupboxTweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
     RotatingChevronTweenInfo = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
@@ -271,7 +272,8 @@ local Library = {
         TabSwitch = false,
         Groupbox = false,
         Dropdown = true,
-        KeyPicker = false
+        KeyPicker = true,
+        ColorPicker = true,
     },
 
     --// States \\--
@@ -490,7 +492,8 @@ local Templates = {
             TabSwitch = false,
             Groupbox = false,
             Dropdown = true,
-            KeyPicker = false,
+            KeyPicker = true,
+            ColorPicker = true,
         },
 
         TabTransitionTime = 0.22,
@@ -4338,7 +4341,7 @@ function Library:AddContextMenu(
     ActiveCallback: (Active: boolean) -> ()?,
     IgnoreCornerRadius: boolean?,
     SpecificCornersOnly: ("top" | "bottom" | "no_left" | "no_top_left")?, -- stupid way of doing this
-    AnimationType: ("Dropdown" | "KeyPicker" | "none")?
+    AnimationType: ("Dropdown" | "KeyPicker" | "ColorPicker" | "none")?
 )
     local Menu
     local HolderGui = Holder:FindFirstAncestorOfClass("ScreenGui")
@@ -4515,6 +4518,9 @@ function Library:AddContextMenu(
         end
 
         local IsAnimated, TweenInfo = Table.Animated()
+        if List == 2 then
+            Menu.ScrollBarImageTransparency = if IsAnimated then 1 else 0
+        end
         if IsAnimated == true then
             local OpenSize = TargetSize
             if Table.AutoSizeY then
@@ -4545,11 +4551,17 @@ function Library:AddContextMenu(
                         Menu.AutomaticSize = Enum.AutomaticSize.Y
                     end
                     Menu.Size = TargetMenuSize()
+                    if List == 2 and Table.Active then
+                        Menu.ScrollBarImageTransparency = 0
+                    end
                 end
             end)
 
             Tween:Play()
         else
+            if Table.AutoSizeY then
+                Menu.AutomaticSize = Enum.AutomaticSize.Y
+            end
             Menu.ClipsDescendants = Table.DefaultClipsDescendants
             Menu.Size = TargetSize
             Menu.Visible = true
@@ -4597,6 +4609,9 @@ function Library:AddContextMenu(
         end
 
         Table.Active = false
+        if List == 2 then
+            Menu.ScrollBarImageTransparency = 1
+        end
         CurrentMenu = Table.ParentMenu
         Table.ParentMenu = nil
 
@@ -5293,30 +5308,72 @@ do
             Parent = Picker,
         }); table.insert(Library.SpecificCorners, PickerCorner)
 
-        local PickerHoverTween = nil
+        local KeyLabel = SlidingLabel or Picker
+        local PickerHoverTween, KeyFade, PendingKeyText
+        local RestTransparency = 0.4
+        local DisplayVersion = 0
+
+        local function CancelKeyFade()
+            local Previous = KeyFade
+            PendingKeyText = nil
+            KeyFade = nil
+            StopTween(Previous, true)
+        end
 
         local function ApplyPickerTextTransparency(Transparency: number)
-            StopTween(PickerHoverTween)
+            RestTransparency = Transparency
+            StopTween(PickerHoverTween, true)
             PickerHoverTween = nil
-
-            Picker.TextTransparency = Transparency
-            if SlidingLabel then
-                SlidingLabel.TextTransparency = Transparency
+            if not KeyFade then
+                KeyLabel.TextTransparency = Transparency
             end
         end
 
+        local function ShowKeyText(Text, Immediate)
+            local Animated = not Immediate and not ParentObj.Disabled and Library.Animations and Library.Animations.KeyPicker
+            if Animated and PendingKeyText == Text then return end
+            CancelKeyFade()
+            StopTween(PickerHoverTween, true)
+            PickerHoverTween = nil
+            if not Animated or KeyLabel.Text == Text then
+                KeyLabel.Text = Text
+                KeyLabel.TextTransparency = RestTransparency
+                return
+            end
+
+            local FadeOut = TweenService:Create(KeyLabel, Library.KeyPickerTransitionInfo, { TextTransparency = 1 })
+            PendingKeyText = Text
+            KeyFade = FadeOut
+            FadeOut.Completed:Once(function(State)
+                if KeyFade ~= FadeOut then return end
+                if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
+                    KeyFade, PendingKeyText = nil, nil
+                    return
+                end
+                KeyLabel.Text = Text
+                local FadeIn = TweenService:Create(KeyLabel, Library.KeyPickerTransitionInfo, {
+                    TextTransparency = RestTransparency,
+                })
+                KeyFade = FadeIn
+                FadeIn.Completed:Once(function()
+                    if KeyFade == FadeIn then
+                        KeyFade, PendingKeyText = nil, nil
+                        KeyLabel.TextTransparency = RestTransparency
+                    end
+                end)
+                FadeIn:Play()
+            end)
+            FadeOut:Play()
+        end
+
         local function TweenPickerTextTransparency(Transparency: number)
-            StopTween(PickerHoverTween)
-
-            PickerHoverTween = TweenService:Create(Picker, Library.HoverTweenInfo, {
-                TextTransparency = Transparency,
-            })
-            PickerHoverTween:Play()
-
-            if SlidingLabel then
-                TweenService:Create(SlidingLabel, Library.HoverTweenInfo, {
+            RestTransparency = Transparency
+            if not KeyFade then
+                StopTween(PickerHoverTween, true)
+                PickerHoverTween = TweenService:Create(KeyLabel, Library.HoverTweenInfo, {
                     TextTransparency = Transparency,
-                }):Play()
+                })
+                PickerHoverTween:Play()
             end
 
             --// The edge lifts together with the text on hover
@@ -5733,6 +5790,8 @@ do
                 return
             end
 
+            DisplayVersion += 1
+            local Version = DisplayVersion
             local DisplayText = PickerText or KeyPicker.DisplayValue
             if IsForButton and SlideOverflow then
                 local X, _Y = Library:GetTextBounds(
@@ -5746,12 +5805,14 @@ do
                 local TextChanged = LastDisplayText ~= DisplayText
                 local LabelWidth
 
-                SlidingLabel.Text = DisplayText
+                if Version ~= DisplayVersion or KeyPicker.Destroyed then return end
+                ShowKeyText(DisplayText, PickerText ~= nil)
                 LastDisplayText = DisplayText
 
                 if Picking then
                     Picker.Size = UDim2.new(1, 0, 1, 0)
                     RunService.RenderStepped:Wait()
+                    if Version ~= DisplayVersion or KeyPicker.Destroyed then return end
                     LabelWidth = Picker.AbsoluteSize.X
 
                     if LabelWidth <= 0 then
@@ -5821,7 +5882,8 @@ do
                     Picker.TextSize,
                     ToggleLabel.AbsoluteSize.X / Library.DPIScale
                 )
-                Picker.Text = DisplayText
+                if Version ~= DisplayVersion or KeyPicker.Destroyed then return end
+                ShowKeyText(DisplayText, PickerText ~= nil)
                 Picker.Size = IsForButton and UDim2.new(0, X + 12, 1, 0) or UDim2.fromOffset((X + 12), (Y + 6))
             end
         end
@@ -6040,7 +6102,8 @@ do
             if IsForButton and SlideOverflow then
                 KeyPicker:Display("...")
             else
-                Picker.Text = "..."
+                DisplayVersion += 1
+                ShowKeyText("...", true)
                 Picker.Size = IsForButton and UDim2.new(0, 29, 1, 0) or UDim2.fromOffset(29, 21)
             end
 
@@ -6262,6 +6325,8 @@ do
 
         function KeyPicker:Destroy()
             KeyPicker.Destroyed = true
+            CancelKeyFade()
+            StopTween(PickerHoverTween, true)
 
             if SlideForwardConn then
                 SlideForwardConn:Disconnect()
@@ -6438,7 +6503,7 @@ do
                     FooterCorner.BottomLeftRadius = Half
                     FooterCorner.BottomRightRadius = Half
                 end
-            end, false, "no_top_left")
+            end, false, "no_top_left", "ColorPicker")
         ColorMenu.List.Padding = UDim.new(0, 0)
         ColorPicker.ColorMenu = ColorMenu
 
@@ -6468,6 +6533,7 @@ do
             BackgroundColor3 = function()
                 return Library:GetBetterColor(Library.Scheme.BackgroundColor, 4)
             end,
+            ClipsDescendants = true,
             Size = UDim2.new(1, 0, 0, FooterHeight),
             Parent = ColorMenu.Menu,
         })
@@ -6700,10 +6766,10 @@ do
             end
 
             ResizeGrabber = New("TextButton", {
-                AnchorPoint = Vector2.new(1, 0),
+                AnchorPoint = Vector2.new(1, 1),
                 BackgroundTransparency = 1,
-                Position = UDim2.new(1, -Library.CornerRadius / 4, 0, 0),
-                Size = UDim2.fromScale(1, 1),
+                Position = UDim2.new(1, -Library.CornerRadius / 4, 1, -1),
+                Size = if Library.IsMobile then UDim2.fromScale(1, 1) else UDim2.fromScale(0.8, 0.8),
                 SizeConstraint = Enum.SizeConstraint.RelativeYY,
                 Text = "",
                 Parent = FooterBackground,
@@ -6711,12 +6777,14 @@ do
             Library:CreateIcon(ResizeIcon, {
                 ImageColor3 = "FontColor",
                 ImageTransparency = 0.5,
-                Position = UDim2.fromOffset(2, 2),
-                Size = UDim2.new(1, -4, 1, -4),
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -2, 1, -2),
+                Size = UDim2.fromOffset(14, 14),
                 Parent = ResizeGrabber,
             })
 
             table.insert(ColorPicker.Connections, ResizeGrabber.InputBegan:Connect(function(Input: InputObject)
+                if not IsDragInput(Input) then return end
                 Library.CantDragForced = true
                 local StartMouse = Vector2.new(Mouse.X, Mouse.Y)
                 local StartWidth = ColorPicker.MapWidth
@@ -19546,7 +19614,7 @@ function Library:CreateWindow(WindowInfo)
                 Tab.SubTabPill = New("Frame", {
                     AnchorPoint = Vector2.new(0, 0.5),
                     BackgroundColor3 = function()
-                        return Library.Scheme.OutlineColor:Lerp(Library.Scheme.FontColor, 0.1)
+                        return Library.Scheme.OutlineColor:Lerp(Library.Scheme.AccentColor, 0.24)
                     end,
                     BorderSizePixel = 0,
                     Position = UDim2.fromScale(0, 0.5),
@@ -23028,7 +23096,7 @@ function Library:CreateWindow(WindowInfo)
         })
         table.insert(Library.Scales, New("UIScale", { Parent = Island }))
 
-        local StatWidth = 68
+        local StatWidth = 82
         local StatRise = 14
         local IslandRow = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
@@ -23070,17 +23138,6 @@ function Library:CreateWindow(WindowInfo)
             Parent = IslandRow,
         })
 
-        local Indicator = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            BackgroundColor3 = "AccentColor",
-            BackgroundTransparency = 1,
-            Position = UDim2.new(1, -StatWidth, 0.5, 0),
-            Size = UDim2.fromOffset(5, 5),
-            ZIndex = 52,
-            Parent = IslandRow,
-        })
-        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Indicator })
-
         local StatHolder = New("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
             BackgroundTransparency = 1,
@@ -23108,7 +23165,28 @@ function Library:CreateWindow(WindowInfo)
             })
         end
 
-        local StatFront, StatBack = MakeStatLabel(), MakeStatLabel()
+        local FPSLabel, PingLabel = MakeStatLabel(), MakeStatLabel()
+        local StatFront, StatBack = FPSLabel, PingLabel
+
+        -- Keep the glyph attached to the reading as it slides through the clipped row.
+        local function AddStatIcon(Label, IconName)
+            local Glyph = Library:GetCustomIcon(IconName)
+            if not Glyph then return end
+            local Image = Library:CreateIcon(Glyph, {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5),
+                Size = UDim2.fromOffset(15, 15),
+                ImageColor3 = "AccentColor",
+                ImageTransparency = Label.TextTransparency,
+                ZIndex = 52,
+                Parent = Label,
+            })
+            Label:GetPropertyChangedSignal("TextTransparency"):Connect(function()
+                Image.ImageTransparency = Label.TextTransparency
+            end)
+        end
+        AddStatIcon(FPSLabel, "activity")
+        AddStatIcon(PingLabel, "wifi")
 
         local IslandHint = New("TextLabel", {
             BackgroundTransparency = 1,
@@ -23203,6 +23281,7 @@ function Library:CreateWindow(WindowInfo)
             if StatConnection then return end
             local Elapsed, RotateElapsed, Peak = 0, 0, 0
             StatIndex = 1
+            StatFront, StatBack = FPSLabel, PingLabel
             StatFront.Text = CurrentStatText()
             StatFront.Position = UDim2.fromScale(0, 0.5)
             StatBack.Text = ""
@@ -23245,7 +23324,7 @@ function Library:CreateWindow(WindowInfo)
 
         local TitleWidth = 80
         local function RefreshIsland()
-            local Width = math.clamp(TitleWidth + 163, 200, 360)
+            local Width = math.clamp(TitleWidth + 177, 214, 360)
             if Hovering then
                 Width = math.max(Width + 24, 284)
                 UpdateSummary()
@@ -23293,7 +23372,6 @@ function Library:CreateWindow(WindowInfo)
             for Index, Bar in Bars do
                 TweenService:Create(Bar, IslandFade, { BackgroundTransparency = (#Bars - Index) * 0.08 }):Play()
             end
-            TweenService:Create(Indicator, IslandFade, { BackgroundTransparency = 0 }):Play()
             TweenService:Create(IslandTitle, IslandFade, { TextTransparency = 0 }):Play()
             TweenService:Create(Island, IslandGlide, { BackgroundTransparency = 0 }):Play()
             RefreshIsland()
@@ -23313,7 +23391,6 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
-            TweenService:Create(Indicator, IslandOut, { BackgroundTransparency = 1 }):Play()
             TweenService:Create(IslandTitle, IslandOut, { TextTransparency = 1 }):Play()
             TweenService:Create(Summary, IslandOut, { TextTransparency = 1 }):Play()
             for _, Bar in Bars do
