@@ -23052,7 +23052,7 @@ function Library:CreateWindow(WindowInfo)
             BackgroundTransparency = 1,
             FontFace = "FontBold",
             Position = UDim2.fromOffset(45, 0),
-            Size = UDim2.new(1, -45 - StatWidth, 1, 0),
+            Size = UDim2.new(1, -45 - StatWidth - 6, 1, 0),
             Text = WindowInfo.Title or "",
             TextColor3 = IslandText,
             TextSize = 15,
@@ -23062,6 +23062,17 @@ function Library:CreateWindow(WindowInfo)
             ZIndex = 51,
             Parent = IslandRow,
         })
+
+        local Indicator = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundColor3 = "AccentColor",
+            BackgroundTransparency = 1,
+            Position = UDim2.new(1, -StatWidth, 0.5, 0),
+            Size = UDim2.fromOffset(5, 5),
+            ZIndex = 52,
+            Parent = IslandRow,
+        })
+        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Indicator })
 
         local StatHolder = New("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
@@ -23227,7 +23238,7 @@ function Library:CreateWindow(WindowInfo)
 
         local TitleWidth = 80
         local function RefreshIsland()
-            local Width = math.clamp(TitleWidth + 157, 200, 360)
+            local Width = math.clamp(TitleWidth + 163, 200, 360)
             if Hovering then
                 Width = math.max(Width + 24, 284)
                 UpdateSummary()
@@ -23275,6 +23286,7 @@ function Library:CreateWindow(WindowInfo)
             for Index, Bar in Bars do
                 TweenService:Create(Bar, IslandFade, { BackgroundTransparency = (#Bars - Index) * 0.08 }):Play()
             end
+            TweenService:Create(Indicator, IslandFade, { BackgroundTransparency = 0 }):Play()
             TweenService:Create(IslandTitle, IslandFade, { TextTransparency = 0 }):Play()
             TweenService:Create(Island, IslandGlide, { BackgroundTransparency = 0 }):Play()
             RefreshIsland()
@@ -23294,6 +23306,7 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
+            TweenService:Create(Indicator, IslandOut, { BackgroundTransparency = 1 }):Play()
             TweenService:Create(IslandTitle, IslandOut, { TextTransparency = 1 }):Play()
             TweenService:Create(Summary, IslandOut, { TextTransparency = 1 }):Play()
             for _, Bar in Bars do
