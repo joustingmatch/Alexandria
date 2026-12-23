@@ -726,6 +726,7 @@ local Sizes = {
 local SideIndex = {
     left = 1,
     right = 2,
+    full = 3, --// spans both columns
 }
 
 --// Scheme Functions \\--
@@ -18050,6 +18051,7 @@ function Library:CreateWindow(WindowInfo)
             SubTabPadding = nil :: UIPadding?,
             SubTabStroke = nil :: UIStroke?,
             SubHolder = nil :: Frame?,
+            FullScroll = nil :: ScrollingFrame?, --// set once a full-width box exists
         }
 
         --// Warning Box \\--
@@ -18194,8 +18196,124 @@ function Library:CreateWindow(WindowInfo)
             WarningStroke.Color = Library.Registry[WarningStroke].Color()
         end
 
+        --// Full-width boxes: once one is added, both columns move into a single scroller
+        --// and the tab becomes a stack of rows (column pairs and full-width boxes) in add order.
+        local FullScroll: ScrollingFrame? = nil
+        local RowOrder = 0
+        local ColumnsOpen = true --// whether the last row is a column pair that left/right boxes can join
+
+        local function NextRowOrder()
+            RowOrder += 1
+            return RowOrder
+        end
+
+        local function MakeColumn(Props)
+            local Column = New("Frame", Props)
+            New("UIListLayout", {
+                Padding = UDim.new(0, 2),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = Column,
+            })
+            New("UIPadding", {
+                PaddingLeft = UDim.new(0, 2),
+                PaddingRight = UDim.new(0, 2),
+                Parent = Column,
+            })
+            return Column
+        end
+
+        local function EnsureFullLayout(): ScrollingFrame
+            if FullScroll then
+                return FullScroll
+            end
+
+            local Scroll = New("ScrollingFrame", {
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                CanvasSize = UDim2.fromScale(0, 0),
+                ScrollBarImageTransparency = 1,
+                ScrollBarThickness = 0,
+                Size = UDim2.fromScale(1, 1),
+                Parent = TabContainer,
+            })
+            New("UIListLayout", {
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = Scroll,
+            })
+            New("UIPadding", {
+                PaddingBottom = UDim.new(0, 2),
+                PaddingTop = UDim.new(0, 2),
+                Parent = Scroll,
+            })
+
+            local Row = New("Frame", {
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                LayoutOrder = NextRowOrder(),
+                Size = UDim2.fromScale(1, 0),
+                Parent = Scroll,
+            })
+            for _, Column in { TabLeft, TabRight } do
+                Column.ScrollingEnabled = false
+                Column.AutomaticCanvasSize = Enum.AutomaticSize.None
+                Column.CanvasSize = UDim2.fromScale(0, 0)
+                Column.CanvasPosition = Vector2.zero
+                Column.AutomaticSize = Enum.AutomaticSize.Y
+                Column.Position = UDim2.fromScale(Column.Position.X.Scale, 0)
+                Column.Size = UDim2.new(0.5, -4, 0, 0)
+                Column.Parent = Row
+            end
+
+            FullScroll = Scroll
+            Tab.FullScroll = Scroll
+            Tab.Sides = { Scroll }
+            Tab:RefreshSides()
+            return Scroll
+        end
+
+        --// Where a new box goes: a column of the current row, or its own full-width row
+        function Tab:GetBoxParent(Side: number): (Instance, number?)
+            if Side == 3 then
+                local Scroll = EnsureFullLayout()
+                ColumnsOpen = false
+                return Scroll, NextRowOrder()
+            end
+
+            if FullScroll and not ColumnsOpen then
+                local Row = New("Frame", {
+                    AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundTransparency = 1,
+                    LayoutOrder = NextRowOrder(),
+                    Size = UDim2.fromScale(1, 0),
+                    Parent = FullScroll,
+                })
+                TabLeft = MakeColumn({
+                    AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundTransparency = 1,
+                    Size = UDim2.new(0.5, -4, 0, 0),
+                    Parent = Row,
+                })
+                TabRight = MakeColumn({
+                    AnchorPoint = Vector2.new(1, 0),
+                    AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromScale(1, 0),
+                    Size = UDim2.new(0.5, -4, 0, 0),
+                    Parent = Row,
+                })
+                ColumnsOpen = true
+            end
+
+            return if Side == 1 then TabLeft else TabRight, nil
+        end
+
         function Tab:RefreshSides()
             local Offset = WarningBoxHolder.Visible and WarningBox.Size.Y.Offset + 8 or 0
+            if FullScroll then
+                FullScroll.Position = UDim2.fromOffset(0, Offset)
+                FullScroll.Size = UDim2.new(1, 0, 1, -Offset)
+                return
+            end
             for _, Side in Tab.Sides do
                 Side.Position = UDim2.new(Side.Position.X.Scale, 0, 0, Offset)
                 Side.Size = UDim2.new(0.5, -4, 1, -Offset)
@@ -18242,11 +18360,20 @@ function Library:CreateWindow(WindowInfo)
                 Info.Side = SideIndex[lowerSide]
             end
 
+            local IsFull = not IsNested and Info.Side == 3
+            local HolderParent, HolderOrder
+            if IsNested then
+                HolderParent = ParentObj.Container
+            else
+                HolderParent, HolderOrder = Tab:GetBoxParent(Info.Side)
+            end
+
             local BoxHolder = New("Frame", {
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
+                LayoutOrder = HolderOrder or 0,
                 Size = UDim2.fromScale(1, 0),
-                Parent = if IsNested then ParentObj.Container else (Info.Side == 1 and TabLeft or TabRight),
+                Parent = HolderParent,
             })
             New("UIListLayout", {
                 Padding = UDim.new(0, 6),
@@ -18254,6 +18381,8 @@ function Library:CreateWindow(WindowInfo)
             })
             New("UIPadding", {
                 PaddingBottom = UDim.new(0, 4),
+                PaddingLeft = UDim.new(0, IsFull and 2 or 0),
+                PaddingRight = UDim.new(0, IsFull and 2 or 0),
                 PaddingTop = UDim.new(0, 4),
                 Parent = BoxHolder,
             })
@@ -18656,11 +18785,15 @@ function Library:CreateWindow(WindowInfo)
                 Info.Side = SideIndex[lowerSide]
             end
 
+            local IsFull = Info.Side == 3
+            local HolderParent, HolderOrder = Tab:GetBoxParent(Info.Side)
+
             local BoxHolder = New("Frame", {
                 AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundTransparency = 1,
+                LayoutOrder = HolderOrder or 0,
                 Size = UDim2.fromScale(1, 0),
-                Parent = (Info.Side == 1) and TabLeft or TabRight,
+                Parent = HolderParent,
             })
             local BoxHolderList = New("UIListLayout", {
                 Padding = UDim.new(0, 6),
@@ -18668,6 +18801,8 @@ function Library:CreateWindow(WindowInfo)
             })
             New("UIPadding", {
                 PaddingBottom = UDim.new(0, 4),
+                PaddingLeft = UDim.new(0, IsFull and 2 or 0),
+                PaddingRight = UDim.new(0, IsFull and 2 or 0),
                 PaddingTop = UDim.new(0, 4),
                 Parent = BoxHolder,
             })
