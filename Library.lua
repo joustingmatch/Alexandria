@@ -1111,8 +1111,15 @@ function Library:ApplySpoiler(Label: any)
 end
 
 function Library:MaskText(Text: string): string
-    local Length = math.clamp(utf8.len(Text) or #Text, 3, 12)
-    return string.rep("\u{2022}", Length)
+    local Start = if Text:sub(1, 1) == "@" then 2 else 1
+    local Length = utf8.len(Text, Start)
+    if not Length then
+        return string.rep("\u{2022}", math.clamp(#Text, 3, 12))
+    end
+    if Length <= 2 then return Text end
+
+    local Third = utf8.offset(Text, 3, Start)
+    return Text:sub(1, Third - 1) .. string.rep("\u{2022}", math.min(Length - 2, 10))
 end
 
 function Library:RefreshSpoilers()
