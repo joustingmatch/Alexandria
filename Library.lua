@@ -29,7 +29,7 @@ local Toggles = {}
 local Options = {}
 local Tooltips = {}
 
-local BaseURL = "https://raw.githubusercontent.com/joustingmatch/Alexandria/refs/heads/Sydney/"
+local BaseURL = "https://raw.githubusercontent.com/joustingmatch/Alexandria/refs/heads/main/"
 local CustomImageManager = {}
 local CustomImageManagerAssets = {
     TransparencyTexture = {
