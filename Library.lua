@@ -13167,16 +13167,16 @@ do
             end
             FillEntry(Entry)
 
-            table.insert(Entry.Connections, Frame.MouseEnter:Connect(function()
-                Entry.Hovered = true
-                StyleEntry(Entry, true)
-            end))
-            table.insert(Entry.Connections, Frame.MouseLeave:Connect(function()
-                Entry.Hovered = false
-                StyleEntry(Entry, false)
-            end))
-
             if Clickable then
+                table.insert(Entry.Connections, Frame.MouseEnter:Connect(function()
+                    Entry.Hovered = true
+                    StyleEntry(Entry, true)
+                end))
+                table.insert(Entry.Connections, Frame.MouseLeave:Connect(function()
+                    Entry.Hovered = false
+                    StyleEntry(Entry, false)
+                end))
+
                 table.insert(Entry.Connections, (Frame :: TextButton).MouseButton1Click:Connect(function()
                     if DataTable.Disabled or DataTable.Destroyed then
                         return
