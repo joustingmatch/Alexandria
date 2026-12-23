@@ -1211,7 +1211,65 @@ export type Option =
     | ColorPicker
 
 --// Container Types
+export type ActivityInfo = {
+    Title: string?,
+    Icon: string?,
+    Description: string?,
+    Progress: number?,
+    OnComplete: ((Activity) -> ())?,
+}
+
+export type Activity = {
+    Title: string,
+    Description: string,
+    Icon: string,
+    Progress: number,
+    Completed: boolean,
+    Destroyed: boolean,
+    SetProgress: (self: Activity, Fraction: number) -> (),
+    SetDescription: (self: Activity, Text: string) -> (),
+    Complete: (self: Activity, Message: string?) -> (),
+    Cancel: (self: Activity) -> (),
+    Destroy: (self: Activity) -> (),
+}
+
+export type ProgressTrackerInfo = {
+    Text: string?,
+    Description: string?,
+    Icon: string?,
+    Max: number?,
+    Value: number?,
+    Visible: boolean?,
+    ShowETA: boolean?,
+    LiveActivity: boolean?,
+    Milestones: { number }?,
+    OnMilestone: ((number, ProgressTracker) -> ())?,
+    OnComplete: ((ProgressTracker) -> ())?,
+}
+
+export type ProgressTracker = {
+    Type: "ProgressTracker",
+    Holder: Frame,
+    Text: string,
+    Description: string,
+    Value: number,
+    Max: number,
+    Progress: number,
+    Visible: boolean,
+    Completed: boolean,
+    Destroyed: boolean,
+    SetValue: (self: ProgressTracker, Value: number) -> (),
+    SetProgress: (self: ProgressTracker, Fraction: number) -> (),
+    Advance: (self: ProgressTracker, Amount: number?) -> (),
+    Complete: (self: ProgressTracker) -> (),
+    Reset: (self: ProgressTracker, Value: number?) -> (),
+    SetDescription: (self: ProgressTracker, Text: string) -> (),
+    SetVisible: (self: ProgressTracker, Visible: boolean) -> (),
+    Destroy: (self: ProgressTracker) -> (),
+}
+
 export type BaseGroupbox = {
+    AddProgressTracker: (self: BaseGroupbox, Info: ProgressTrackerInfo?) -> ProgressTracker,
     AddDivider: (
         self: BaseGroupbox,
         Info: (string | { Text: string?, Margin: number?, MarginTop: number?, MarginBottom: number? })?
@@ -1891,6 +1949,7 @@ export type Window = {
 
 --// Main Library Type
 export type Library = {
+    CreateActivity: (self: Library, Info: ActivityInfo?) -> Activity,
     DropdownDivider: (self: Library, Title: string?) -> DropdownDivider,
     -- Properties
     LocalPlayer: Player,

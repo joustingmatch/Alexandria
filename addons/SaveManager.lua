@@ -719,7 +719,7 @@ function SaveManager:LoadJSON(Content: string)
     return true
 end
 
-function SaveManager:Load(ConfigName: string): (boolean, string?)
+local function ReadConfig(ConfigName: string)
     if IsStringEmpty(ConfigName) then
         return false, "No config is selected"
     end
@@ -734,7 +734,94 @@ function SaveManager:Load(ConfigName: string): (boolean, string?)
         return false, "Failed to read config file"
     end
 
+    return true, Content
+end
+
+function SaveManager:Load(ConfigName: string): (boolean, string?)
+    local Success, Content = ReadConfig(ConfigName)
+    if not Success then return false, Content end
     return SaveManager:LoadJSON(Content)
+end
+
+-- Compare decoded values, so dictionary insertion order never creates a change.
+local function SameValue(A, B)
+    if A == B then return true end
+    if typeof(A) ~= "table" or typeof(B) ~= "table" then return false end
+    for Key, Value in A do
+        if not SameValue(Value, B[Key]) then return false end
+    end
+    for Key in B do
+        if A[Key] == nil then return false end
+    end
+    return true
+end
+
+local function CompareSnapshots(Current, Saved)
+    local Changes, Lookup = {}, {}
+    local function Identity(Item)
+        return HttpService:JSONEncode({ Item.type, Item.tabIdx or "", Item.idx })
+    end
+    for _, Item in Current.objects do
+        Lookup[Identity(Item)] = Item
+    end
+
+    local function Compare(Item, Target)
+        local Fields = {}
+        for Key in Target do Fields[Key] = true end
+        -- A cleared dropdown has no value field in JSON.
+        if Target.type == "Dropdown" then Fields.value = true end
+        for Field in Fields do
+            if Field == "idx" or Field == "tabIdx" or Field == "type" or Field == "multi" then continue end
+            if Field == "toggled" and Target.mode ~= "Toggle" then continue end
+            if SameValue(Item[Field], Target[Field]) then continue end
+            local Name = tostring(Item.idx)
+            if Item.tabIdx then Name = tostring(Item.tabIdx) .. " / " .. Name end
+            if Field ~= "value" and Field ~= "text" then Name ..= " / " .. Field end
+            table.insert(Changes, {
+                Name = Name, Type = Item.type, Index = Item.idx, Tab = Item.tabIdx, Field = Field,
+                Current = Item[Field], Saved = Target[Field],
+            })
+        end
+    end
+
+    for _, Target in Saved.objects do
+        if typeof(Target) ~= "table" or typeof(Target.type) ~= "string" or Target.idx == nil then
+            return false, "Invalid config entry"
+        end
+        local Item = Lookup[Identity(Target)]
+        if Item then Compare(Item, Target) end
+    end
+    if Current.keybindMenu and typeof(Saved.keybindMenu) == "table" then
+        local Menu = Current.keybindMenu
+        Menu.type, Menu.idx = "KeybindMenu", "Keybind menu"
+        Compare(Menu, Saved.keybindMenu)
+    end
+    table.sort(Changes, function(A, B) return A.Name < B.Name end)
+    return true, Changes
+end
+
+function SaveManager:DiffJSON(Content: string)
+    local Ok, Saved = pcall(HttpService.JSONDecode, HttpService, Content)
+    if not Ok or typeof(Saved) ~= "table" or typeof(Saved.objects) ~= "table" then
+        return false, "Failed to decode config data"
+    end
+    local Snapshot, Success, Reason = SaveManager:SaveJSON()
+    if not Success then return false, Reason end
+    return CompareSnapshots(HttpService:JSONDecode(Snapshot), Saved)
+end
+
+function SaveManager:Diff(ConfigName: string)
+    local Success, Content = ReadConfig(ConfigName)
+    if not Success then return false, Content end
+    return SaveManager:DiffJSON(Content)
+end
+
+local function PreviewValue(Value)
+    if Value == nil then return "None" end
+    if typeof(Value) == "boolean" then return if Value then "On" else "Off" end
+    local Text = if typeof(Value) == "table" then HttpService:JSONEncode(Value) else tostring(Value)
+    if Text == "" then return "(empty)" end
+    return (Text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
 function SaveManager:Delete(ConfigName: string): (boolean | string?)
@@ -1023,26 +1110,56 @@ function SaveManager:BuildConfigSection(Tab: any, IconName: string)
             return
         end
 
-        ShowDialog(
-            function(): boolean
-                return true --// Always show
-            end,
+        local Read, Content = ReadConfig(ConfigName)
+        if not Read then
+            Library:Notify(Content)
+            return
+        end
+        local Success, Changes = SaveManager:DiffJSON(Content)
+        if not Success then
+            Library:Notify(Changes)
+            return
+        end
 
-            "SaveManager_LoadConfig",
-            "Load config",
-            string.format("Are you sure you want to load %q? Your current settings will be overwritten.", ConfigName),
-
-            "Load",
-            function()
-                local Success, ErrorMessage = SaveManager:Load(ConfigName)
-                if not Success then
-                    Library:Notify(string.format("Failed to load config %q: %s", ConfigName, ErrorMessage))
-                    return
-                end
-
-                Library:Notify(string.format("Loaded config %q", ConfigName))
-            end
-        )
+        local Rows = {}
+        for _, Change in Changes do
+            table.insert(Rows, {
+                Setting = PreviewValue(Change.Name),
+                Current = PreviewValue(Change.Current),
+                Saved = PreviewValue(Change.Saved),
+            })
+        end
+        local Dialog = Library.Window:AddDialog("SaveManager_LoadConfig", {
+            Title = "Load " .. PreviewValue(ConfigName) .. "?",
+            Description = if #Rows == 0 then "Saved settings match your current settings."
+                elseif #Rows == 1 then "One saved value differs from your current settings."
+                else string.format("%d saved values differ from your current settings.", #Rows),
+            FooterButtons = {
+                Cancel = { Title = "Cancel", Variant = "Ghost", Order = 1 },
+                Load = {
+                    Title = "Load", Order = 2,
+                    Callback = function()
+                        local Loaded, Reason = SaveManager:LoadJSON(Content)
+                        if not Loaded then
+                            Library:Notify(Reason)
+                            return
+                        end
+                        Library:Notify(string.format("Loaded config %q", ConfigName))
+                    end,
+                },
+            },
+            AutoDismiss = true,
+        })
+        if #Rows > 0 then
+            Dialog:AddTable({
+                Columns = {
+                    { Name = "Setting", Key = "Setting" },
+                    { Name = "Current", Key = "Current" },
+                    { Name = "Saved", Key = "Saved" },
+                },
+                Rows = Rows, MaxRows = 6, Wrap = true,
+            })
+        end
     end)
 
     --// Delete / Refresh

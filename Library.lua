@@ -12047,6 +12047,255 @@ do
         end
     end
 
+    -- Activities share one island. The oldest unfinished task owns it until dismissed.
+    local Activities = {}
+    Library.Activities = Activities
+    local function RefreshActivity()
+        if Library.RenderActivity and not Library.Unloaded then
+            Library.RenderActivity(Activities[1], #Activities)
+        end
+    end
+
+    function Library:CreateActivity(Info)
+        Info = Info or {}
+        local Activity = {
+            Title = Info.Title or "Activity",
+            Description = Info.Description or "",
+            Icon = Info.Icon or "activity",
+            Progress = math.clamp(Info.Progress or 0, 0, 1),
+            Completed = false,
+            Destroyed = false,
+        }
+
+        function Activity:SetProgress(Value)
+            if Activity.Completed or Activity.Destroyed then return end
+            Activity.Progress = math.clamp(Value, 0, 1)
+            if Activities[1] == Activity then RefreshActivity() end
+        end
+
+        function Activity:SetDescription(Text)
+            if Activity.Completed or Activity.Destroyed then return end
+            Activity.Description = Text
+            if Activities[1] == Activity then RefreshActivity() end
+        end
+
+        function Activity:Destroy()
+            if Activity.Destroyed then return end
+            Activity.Destroyed = true
+            local Index = table.find(Activities, Activity)
+            if Index then
+                table.remove(Activities, Index)
+                RefreshActivity()
+            end
+        end
+        Activity.Cancel = Activity.Destroy
+
+        function Activity:Complete(Message)
+            if Activity.Completed or Activity.Destroyed then return end
+            Activity.Completed = true
+            Activity.Progress = 1
+            Activity.Description = Message or "Complete"
+            if Activities[1] == Activity then
+                RefreshActivity()
+                task.delay(1.5, Activity.Destroy, Activity)
+            else
+                Activity:Destroy()
+            end
+            Library:SafeCallback(Info.OnComplete, Activity)
+        end
+
+        table.insert(Activities, Activity)
+        RefreshActivity()
+        return Activity
+    end
+
+    Library:OnUnload(function()
+        Library.RenderActivity = nil
+        for _, Activity in Activities do
+            Activity.Destroyed = true
+        end
+        table.clear(Activities)
+    end)
+
+    function Funcs:AddProgressTracker(Info)
+        if self.Destroyed then return nil end
+        Info = Info or {}
+        local Parent = self
+        local Maximum = Info.Max or 1
+        assert(Maximum > 0, "Progress tracker Max must be positive")
+        local Tracker = {
+            Type = "ProgressTracker",
+            Text = Info.Text or "Progress",
+            Description = Info.Description or "",
+            Max = Maximum,
+            Value = 0,
+            Progress = 0,
+            Visible = Info.Visible ~= false,
+            Completed = false,
+            Destroyed = false,
+        }
+        local Holder = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 48),
+            Visible = Tracker.Visible,
+            Parent = Parent.Container,
+        })
+        Tracker.Holder = Holder
+        local function Label(Y, Width, Right)
+            return New("TextLabel", {
+                BackgroundTransparency = 1,
+                Position = UDim2.new(Right and 1 or 0, Right and -Width or 0, 0, Y),
+                Size = UDim2.new(Right and 0 or 1, Right and Width or -Width, 0, 16),
+                Text = "",
+                TextSize = Y == 0 and 13 or 12,
+                TextColor3 = Y == 0 and "FontColor" or "MutedFontColor",
+                TextXAlignment = Right and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                RichText = false,
+                Parent = Holder,
+            })
+        end
+        local Title, Percent = Label(0, 48, false), Label(0, 46, true)
+        local Detail, Remaining = Label(31, 94, false), Label(31, 92, true)
+        Title.Text = Tracker.Text
+        local Track = New("Frame", {
+            BackgroundColor3 = "OutlineColor",
+            Position = UDim2.fromOffset(0, 21),
+            Size = UDim2.new(1, 0, 0, 6),
+            Parent = Holder,
+        })
+        local Fill = New("Frame", {
+            BackgroundColor3 = "AccentColor",
+            Size = UDim2.fromScale(0, 1),
+            Parent = Track,
+        })
+        for _, Frame in { Track, Fill } do
+            New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Frame })
+        end
+        local Marks = {}
+        for _, Mark in Info.Milestones or {} do
+            if Mark > 0 and Mark <= Maximum and not table.find(Marks, Mark) then
+                table.insert(Marks, Mark)
+                if Mark < Maximum then
+                    New("Frame", {
+                        BackgroundColor3 = "BackgroundColor",
+                        Position = UDim2.new(Mark / Maximum, -1, 0, 0),
+                        Size = UDim2.new(0, 2, 1, 0),
+                        ZIndex = 2,
+                        Parent = Track,
+                    })
+                end
+            end
+        end
+        table.sort(Marks)
+        local Started, Initial, Activity, FillTween
+        local Reached = {}
+
+        local function Render(Instant)
+            local Fraction = Tracker.Progress
+            Percent.Text = tostring(math.floor(Fraction * 100)) .. "%"
+            Detail.Text = if Tracker.Description ~= "" then Tracker.Description
+                elseif Maximum ~= 1 then string.format("%g / %g", Tracker.Value, Maximum) else ""
+            Remaining.Text = ""
+            if Tracker.Completed then
+                Remaining.Text = "Complete"
+            elseif Info.ShowETA ~= false and Tracker.Value > Initial then
+                local ETA = (os.clock() - Started) * (Maximum - Tracker.Value) / (Tracker.Value - Initial)
+                Remaining.Text = string.format("%d:%02d left", math.floor(ETA / 60), math.floor(ETA % 60))
+            end
+            StopTween(FillTween, true)
+            FillTween = nil
+            local Size = UDim2.fromScale(Fraction, 1)
+            if Instant then
+                Fill.Size = Size
+            else
+                FillTween = TweenService:Create(Fill, Library.TweenInfo, { Size = Size })
+                FillTween:Play()
+            end
+            if Activity then
+                Activity:SetDescription(Detail.Text)
+                if Tracker.Completed then
+                    Activity:Complete("Complete")
+                else
+                    Activity:SetProgress(Fraction)
+                end
+            end
+        end
+
+        function Tracker:SetValue(Value)
+            if Tracker.Destroyed or Tracker.Completed then return end
+            Tracker.Value = math.clamp(Value, 0, Maximum)
+            Tracker.Progress = Tracker.Value / Maximum
+            Tracker.Completed = Tracker.Value == Maximum
+            Render(false)
+            local Finished = Tracker.Completed
+            for _, Mark in Marks do
+                if Tracker.Value >= Mark and not Reached[Mark] then
+                    Reached[Mark] = true
+                    Library:SafeCallback(Info.OnMilestone, Mark, Tracker)
+                end
+            end
+            if Finished then Library:SafeCallback(Info.OnComplete, Tracker) end
+        end
+
+        function Tracker:SetProgress(Fraction)
+            Tracker:SetValue(Fraction * Maximum)
+        end
+
+        function Tracker:Advance(Amount)
+            Tracker:SetValue(Tracker.Value + (Amount or 1))
+        end
+
+        function Tracker:Complete()
+            Tracker:SetValue(Maximum)
+        end
+
+        function Tracker:SetDescription(Text)
+            if Tracker.Destroyed then return end
+            Tracker.Description = Text
+            Render(true)
+        end
+
+        function Tracker:Reset(Value)
+            if Tracker.Destroyed then return end
+            if Activity then Activity:Destroy() end
+            Initial = math.clamp(Value or 0, 0, Maximum)
+            Started = os.clock()
+            Tracker.Value = Initial
+            Tracker.Progress = Initial / Maximum
+            Tracker.Completed = Initial == Maximum
+            table.clear(Reached)
+            for _, Mark in Marks do
+                if Mark <= Initial then Reached[Mark] = true end
+            end
+            if Info.LiveActivity then
+                Activity = Library:CreateActivity({ Title = Tracker.Text, Icon = Info.Icon })
+            end
+            Render(true)
+        end
+
+        function Tracker:SetVisible(Visible)
+            Tracker.Visible = Visible
+            Holder.Visible = Visible
+            Parent:Resize()
+        end
+
+        function Tracker:Destroy()
+            if Tracker.Destroyed then return end
+            Tracker.Destroyed = true
+            if Activity then Activity:Destroy() end
+            StopTween(FillTween, true)
+            Holder:Destroy()
+            RemoveFromParentList(Parent, "Elements", Tracker)
+            if not Parent.Destroyed then Parent:Resize() end
+        end
+
+        table.insert(Parent.Elements, Tracker)
+        Tracker:Reset(Info.Value)
+        Parent:Resize()
+        return Tracker
+    end
+
     --// Inline Callout: compact Info / Success / Warning / Error tinted box inside a groupbox \\--
     local CalloutVariants = {
         info = {
@@ -23217,6 +23466,46 @@ function Library:CreateWindow(WindowInfo)
             Parent = Island,
         })
 
+        local ActiveTask
+        local TaskRow = New("Frame", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, -40, 1, 0),
+            Position = UDim2.fromOffset(20, 0),
+            Visible = false,
+            ZIndex = 54,
+            Parent = Island,
+        })
+        local TaskIcon = Library:CreateIcon(nil, {
+            ImageColor3 = "AccentColor", Position = UDim2.fromOffset(0, 12),
+            Size = UDim2.fromOffset(18, 18), Parent = TaskRow,
+        })
+        local function TaskLabel(X, Y, Width, Bold)
+            return New("TextLabel", {
+                BackgroundTransparency = 1, RichText = false,
+                Position = UDim2.new(X < 0 and 1 or 0, X, 0, Y),
+                Size = UDim2.new(Width > 0 and 0 or 1, Width, 0, 18),
+                FontFace = Bold and "FontBold" or "FontMedium",
+                TextSize = Bold and 14 or 12, Text = "",
+                TextColor3 = Bold and IslandText or IslandMuted,
+                TextXAlignment = X < 0 and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd, Parent = TaskRow,
+            })
+        end
+        local TaskTitle = TaskLabel(26, 5, -80, true)
+        local TaskDetail = TaskLabel(26, 24, -36, false)
+        local TaskPercent = TaskLabel(-52, 5, 52, true)
+        local TaskTrack = New("Frame", {
+            BackgroundColor3 = Color3.fromRGB(61, 61, 68),
+            Size = UDim2.new(1, -26, 0, 4), Position = UDim2.fromOffset(26, 48),
+            Parent = TaskRow,
+        })
+        local TaskFill = New("Frame", {
+            BackgroundColor3 = "AccentColor", Size = UDim2.fromScale(0, 1), Parent = TaskTrack,
+        })
+        for _, Bar in { TaskTrack, TaskFill } do
+            New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Bar })
+        end
+
         local Minimized = false
         local Hovering = false
 
@@ -23300,6 +23589,10 @@ function Library:CreateWindow(WindowInfo)
                     Bars[Index].Size = Bars[Index + 1].Size
                 end
                 Bars[#Bars].Size = UDim2.fromOffset(2, math.clamp(math.round(Peak * 480), 3, 17))
+                if ActiveTask then
+                    Peak, Elapsed = 0, 0
+                    return
+                end
                 if Hovering then
                     UpdateSummary()
                 else
@@ -23326,7 +23619,9 @@ function Library:CreateWindow(WindowInfo)
         local TitleWidth = 80
         local function RefreshIsland()
             local Width = math.clamp(TitleWidth + 177, 214, 360)
-            if Hovering then
+            if ActiveTask then
+                Width = Hovering and 350 or 310
+            elseif Hovering then
                 Width = math.max(Width + 24, 284)
                 UpdateSummary()
             else
@@ -23337,7 +23632,7 @@ function Library:CreateWindow(WindowInfo)
                 Width = math.min(Width, Available)
             end
             TweenService:Create(Island, IslandGlide, {
-                Size = UDim2.fromOffset(Width, Hovering and HoverHeight or RestHeight),
+                Size = UDim2.fromOffset(Width, ActiveTask and 62 or (Hovering and HoverHeight or RestHeight)),
                 BackgroundColor3 = IslandColor:Lerp(Library.Scheme.AccentColor, Hovering and 0.12 or 0.035),
             }):Play()
             TweenService:Create(IslandStroke, IslandFade, { Transparency = Hovering and 0.28 or 0.68 }):Play()
@@ -23351,6 +23646,26 @@ function Library:CreateWindow(WindowInfo)
                 TextTransparency = Hovering and 0 or 1,
             }):Play()
         end
+
+        Library.RenderActivity = function(Activity, Count)
+            local Changed = ActiveTask ~= Activity
+            ActiveTask = Activity
+            TaskRow.Visible = Activity ~= nil
+            IslandRow.Visible = not Activity
+            Summary.Visible = not Activity
+            if Activity then
+                if Changed then
+                    TaskIcon = Library:ApplyIcon(TaskIcon, Library:GetCustomIcon(Activity.Icon))
+                end
+                TaskTitle.Text = Activity.Title
+                TaskPercent.Text = string.format("%d%%", math.floor(Activity.Progress * 100))
+                local Detail = Activity.Description ~= "" and Activity.Description or "In progress"
+                TaskDetail.Text = if Count > 1 then string.format("+%d queued  ·  %s", Count - 1, Detail) else Detail
+                TaskFill.Size = UDim2.fromScale(Activity.Progress, 1)
+            end
+            if Changed and Minimized and Island.Visible then RefreshIsland() end
+        end
+        Library.RenderActivity(Library.Activities[1], #Library.Activities)
 
         local function ShowIsland()
             --// The island can be turned off in the interface settings; the window then just hides

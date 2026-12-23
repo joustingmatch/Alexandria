@@ -518,6 +518,39 @@ end):AddButton("Progress", function()
 	end)
 end)
 
+-- Use LiveActivity = true to mirror a tracker automatically from creation until completion.
+-- This demo starts an independent island activity only when you click the button.
+local DemoRunning = false
+local Tracker = Feedback:AddProgressTracker({
+	Text = "Asset download",
+	Max = 20,
+	Milestones = { 5, 10, 15 },
+	OnMilestone = function(Value)
+		Library:Notify(string.format("%d of 20 assets ready", Value), 2)
+	end,
+})
+Feedback:AddButton("Start live activity", function()
+	if DemoRunning then return end
+	DemoRunning = true
+	Tracker:Reset()
+	local Activity = Library:CreateActivity({ Title = "Downloading assets", Icon = "download", Progress = 0 })
+	task.spawn(function()
+		for Step = 1, 20 do
+			task.wait(0.5)
+			if Tracker.Destroyed or Library.Unloaded then
+				Activity:Cancel()
+				DemoRunning = false
+				return
+			end
+			Tracker:Advance()
+			Activity:SetDescription(string.format("%d of 20 assets", Step))
+			Activity:SetProgress(Tracker.Progress)
+		end
+		Activity:Complete("Download complete")
+		DemoRunning = false
+	end)
+end)
+
 Feedback:AddButton("Open Dialog", function()
 	Window:AddDialog("ExampleDialog", {
 		Title = "Delete config?",
