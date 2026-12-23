@@ -54,7 +54,11 @@ export type Cursor = {
     ChangeIconSize: (self: Cursor, Size: UDim2) -> (),
 }
 
+export type MenuOffset = { [number]: number } | () -> { [number]: number }
+
 export type ContextMenu = {
+    Offset: MenuOffset,
+    SetPosition: (self: ContextMenu, Offset: MenuOffset) -> (),
     Connections: { RBXScriptConnection },
     Destroyed: boolean,
     Active: boolean,
@@ -64,6 +68,7 @@ export type ContextMenu = {
     Corner: UICorner?,
     List: UIListLayout?,
     Signal: RBXScriptConnection?,
+    SizeSignal: RBXScriptConnection?,
     Size: UDim2 | () -> UDim2,
     AutoSizeY: boolean,
     ParentMenu: ContextMenu?,
@@ -255,7 +260,17 @@ export type SliderInfo = {
     AllowRightClickInput: boolean?,
 }
 
+export type NotifySide = "Left" | "Right" | "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
+
+export type DropdownDivider = {
+    DropdownDivider: true,
+    Title: string?,
+}
+
 export type DropdownInfo = {
+    AutoWidth: boolean?,
+    FormatValue: ((any) -> string)?,
+    RichText: boolean?,
     Text: string?,
     Values: { [any]: any },
     Default: any,
@@ -801,6 +816,10 @@ export type Slider = {
 }
 
 export type Dropdown = {
+    AutoWidth: boolean,
+    FormatValue: ((any) -> string)?,
+    FormatDisplayValue: ((any) -> string)?,
+    FormatListValue: ((any) -> string)?,
     Connections: { RBXScriptConnection },
     Destroyed: boolean,
 
@@ -1228,6 +1247,7 @@ export type BaseGroupbox = {
     AddImage: (self: BaseGroupbox, Idx: string, Info: ImageInfo) -> Image,
     AddVideo: (self: BaseGroupbox, Idx: string, Info: VideoInfo) -> Video,
     AddUIPassthrough: (self: BaseGroupbox, Idx: string, Info: UIPassthroughInfo) -> UIPassthrough,
+    AddColumns: (self: BaseGroupbox) -> (BaseGroupbox, BaseGroupbox),
     AddDependencyBox: (self: BaseGroupbox) -> DependencyBox,
     AddDependencyGroupbox: (self: BaseGroupbox) -> DependencyGroupbox,
     AddTabbox: (
@@ -1296,7 +1316,7 @@ export type Groupbox = BaseGroupbox & {
     Connections: { RBXScriptConnection },
     Destroyed: boolean,
 
-    Resize: (self: Groupbox) -> (),
+    Resize: (self: Groupbox, Instant: boolean?) -> (),
     SetDescription: (self: Groupbox, Description: string?) -> (),
     SetCollapsed: (self: Groupbox, Collapsed: boolean) -> (),
     ToggleCollapsed: (self: Groupbox) -> (),
@@ -1372,7 +1392,7 @@ export type Tabbox = {
 }
 
 export type GroupboxInfo = {
-    Side: number | string,
+    Side: (number | string)?,
     Name: string,
     IconName: string?,
     Description: string?,
@@ -1387,8 +1407,12 @@ export type GroupboxInfo = {
     PopOutPosition: UDim2?,
 }
 
+export type TabLayout = "Dual" | "Center" | "Left" | "Right"
+
 export type TabInfo = {
-    Name: string,
+    Name: string?,
+    Title: string?,
+    Layout: TabLayout?,
     Icon: string?,
     Description: string?,
     Tooltip: string?,
@@ -1396,6 +1420,7 @@ export type TabInfo = {
 }
 
 export type Tab = {
+    Layout: TabLayout,
     Name: string,
     Description: string?,
     Tooltip: string?,
@@ -1420,7 +1445,7 @@ export type Tab = {
     AddGroupbox: (
         self: Tab,
         Info: {
-            Side: number | string,
+            Side: (number | string)?,
             Name: string,
             IconName: string?,
             Description: string?,
@@ -1745,7 +1770,7 @@ export type WindowInfo = {
     SearchbarSize: UDim2?,
     GlobalSearch: boolean?,
     CornerRadius: number?,
-    NotifySide: ("Left" | "Right")?,
+    NotifySide: NotifySide?,
     ShowCustomCursor: boolean?,
     AlwaysOnTop: boolean?,
     Font: (Font | Enum.Font)?,
@@ -1865,6 +1890,7 @@ export type Window = {
 
 --// Main Library Type
 export type Library = {
+    DropdownDivider: (self: Library, Title: string?) -> DropdownDivider,
     -- Properties
     LocalPlayer: Player,
     DevicePlatform: Enum.Platform?,
@@ -1923,7 +1949,7 @@ export type Library = {
     Buttons: { [string | number]: Button | SubButton },
     Toggles: { [string | number]: Toggle },
     Options: { [string | number]: Option },
-    NotifySide: "Right" | "Left",
+    NotifySide: NotifySide,
     ShowToggleFrameInKeybinds: boolean,
     NotifyOnError: boolean,
     CantDragForced: boolean,
@@ -1950,7 +1976,7 @@ export type Library = {
     ImageManager: ImageManager,
 
     -- Methods
-    UpdateDependencyBoxes: (self: Library) -> (),
+    UpdateDependencyBoxes: (self: Library, Immediate: boolean?) -> (),
     UpdateAddons: (self: Library, Parent: any) -> (),
     UpdateSearch: (self: Library, SearchText: string) -> (),
     AddToRegistry: (self: Library, Instance: GuiObject, Properties: { [string]: string | Color3 | () -> Color3 }) -> (),
@@ -2005,7 +2031,7 @@ export type Library = {
     GetLighterColor: (self: Library, Color: Color3) -> Color3,
     GetDarkerColor: (self: Library, Color: Color3) -> Color3,
     GetKeyString: (self: Library, KeyCode: Enum.KeyCode) -> string,
-    GetTextBounds: (self: Library, Text: string, Font: Font, Size: number, Width: number?) -> (number, number),
+    GetTextBounds: (self: Library, Text: string, Font: Font, Size: number, Width: number?, RichText: boolean?) -> (number, number),
     MouseIsOverFrame: (self: Library, Frame: GuiObject, Mouse: Vector2) -> boolean,
     IsInsideFrame: (self: Library, ParentFrame: GuiObject, Frame: GuiObject) -> boolean,
     SafeCallback: (self: Library, Func: (...any) -> ...any, ...any) -> ...any,
@@ -2063,7 +2089,7 @@ export type Library = {
     Unload: (self: Library) -> (),
     SetFont: (self: Library, FontFace: Font | Enum.Font) -> (),
     SetBackgroundImage: (self: Library, Image: string | number) -> (),
-    SetNotifySide: (self: Library, Side: "Left" | "Right" | string) -> (),
+    SetNotifySide: (self: Library, Side: NotifySide) -> (),
     UpdateNotificationPositions: (self: Library, Snap: boolean?) -> (),
     Notify: (
         self: Library,
@@ -2091,7 +2117,7 @@ export type Library = {
             SearchbarSize: UDim2?,
             GlobalSearch: boolean?,
             CornerRadius: number?,
-            NotifySide: "Left" | "Right"?,
+            NotifySide: NotifySide?,
             AlwaysOnTop: boolean?,
             Font: Font | Enum.Font?,
             ToggleKeybind: Enum.KeyCode?,

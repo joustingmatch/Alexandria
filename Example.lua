@@ -1,7 +1,7 @@
 -- Alexandria example: a tour of every element, the header, theming and configs.
 -- Point `repo` at your own fork if you host the files somewhere else.
 
-local repo = "https://raw.githubusercontent.com/joustingmatch/Alexandria/main/"
+local repo = "https://raw.githubusercontent.com/joustingmatch/Alexandria/refs/heads/Sydney/"
 local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
 local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
 local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
@@ -45,6 +45,17 @@ local Window = Library:CreateWindow({
 -- Categories are collapsible headings in the sidebar; Category:AddTab takes the same arguments as Window:AddTab
 local Main = Window:AddCategory("Main")
 local Misc = Window:AddCategory({ Name = "Misc", Collapsed = false })
+
+--[[
+Layout defaults to "Dual". Use "Center" for full width or "Left"/"Right" for one half.
+local Single = Main:AddTab({ Name = "Rerolls", Layout = "Center" })
+local Box = Single:AddGroupbox({ Name = "Rerolls" })
+Box:AddDropdown("RollOn", { Text = "Roll On", Values = { "Grade", "Trait" }, Default = 1 })
+local Left, Right = Box:AddColumns()
+Left:AddToggle("AutoGrade", { Text = "Auto Grade", Default = false })
+Right:AddToggle("AutoTrait", { Text = "Auto Trait", Default = false })
+Box:AddLabel("Equipped")
+]]
 
 local Tabs = {
 	Home = Main:AddTab("Home", "house"),
@@ -237,14 +248,21 @@ Dropdowns:AddDropdown("Hitpart", {
 	Default = "Head",
 })
 
+-- RichText defaults to true for the title, list and selection. Set it to false to show literal tags.
 -- Searchable: the search box is focused as soon as the list opens
 Dropdowns:AddDropdown("Weapon", {
 	Text = "Weapon (searchable)",
 	Values = {
-		"Katana", "Spear", "Longsword", "Dagger", "Bow", "Crossbow",
-		"Scythe", "Halberd", "Mace", "Rapier", "Greatsword", "Flail",
+		Library:DropdownDivider("Melee"),
+		"Katana", "Spear", "Longsword", "Dagger", "Scythe", "Halberd", "Mace", "Rapier", "Greatsword", "Flail",
+		Library:DropdownDivider("Ranged"),
+		"Bow", "Crossbow",
 	},
-	Default = 1,
+	Default = "Katana",
+	AutoWidth = true,
+	FormatValue = function(Value)
+		return Value == "Katana" and "<b>Katana</b>" or Value
+	end,
 	Searchable = true,
 	MaxVisibleDropdownItems = 6,
 })
@@ -624,7 +642,7 @@ MenuGroup:AddCheckbox("AlwaysOnTop", {
 })
 MenuGroup:AddDropdown("NotificationSide", {
 	Text = "Notification Side",
-	Values = { "Left", "Right" },
+	Values = { "Left", "Right", "TopLeft", "TopRight", "BottomLeft", "BottomRight" },
 	Default = "Right",
 	Callback = function(Value)
 		Library:SetNotifySide(Value)
