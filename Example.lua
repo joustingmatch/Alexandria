@@ -544,11 +544,16 @@ local Tracker = Feedback:AddProgressTracker({
 		Library:Notify(string.format("%d of 20 assets ready", Value), 2)
 	end,
 })
+local ActivityStyle = Feedback:AddDropdown("ActivityStyle", {
+	Text = "Live activity style",
+	Values = { "Progress", "Status", "Counter", "Timer", "Loading" },
+	Default = 1,
+})
 Feedback:AddButton("Start live activity", function()
 	if DemoRunning then return end
 	DemoRunning = true
 	Tracker:Reset()
-	local Activity = Library:CreateActivity({ Title = "Downloading assets", Icon = "download", Progress = 0 })
+	local Activity = Library:CreateActivity({ Title = "Downloading assets", Icon = "download", Style = ActivityStyle.Value })
 	task.spawn(function()
 		for Step = 1, 20 do
 			task.wait(0.5)
@@ -558,7 +563,11 @@ Feedback:AddButton("Start live activity", function()
 				return
 			end
 			Tracker:Advance()
-			Activity:SetDescription(string.format("%d of 20 assets", Step))
+			if Activity.Style == "Counter" then
+				Activity:SetValue(string.format("%d / 20", Step))
+			else
+				Activity:SetDescription(string.format("%d of 20 assets", Step))
+			end
 			Activity:SetProgress(Tracker.Progress)
 		end
 		Activity:Complete("Download complete")

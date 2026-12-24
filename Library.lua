@@ -12278,16 +12278,33 @@ do
         end
     end
 
+    local ActivityStyles = { Progress = true, Status = true, Counter = true, Timer = true, Loading = true }
+
     function Library:CreateActivity(Info)
         Info = Info or {}
         local Activity = {
             Title = Info.Title or "Activity",
+            Style = if ActivityStyles[Info.Style] then Info.Style else "Progress",
+            Value = Info.Value or 0,
+            StartedAt = os.clock(),
             Description = Info.Description or "",
             Icon = Info.Icon or "activity",
             Progress = math.clamp(Info.Progress or 0, 0, 1),
             Completed = false,
             Destroyed = false,
         }
+
+        function Activity:SetStyle(Style)
+            if Activity.Completed or Activity.Destroyed or not ActivityStyles[Style] then return end
+            Activity.Style = Style
+            if Activities[1] == Activity then RefreshActivity() end
+        end
+
+        function Activity:SetValue(Value)
+            if Activity.Completed or Activity.Destroyed then return end
+            Activity.Value = Value
+            if Activities[1] == Activity then RefreshActivity() end
+        end
 
         function Activity:SetProgress(Value)
             if Activity.Completed or Activity.Destroyed then return end
@@ -12315,6 +12332,7 @@ do
         function Activity:Complete(Message)
             if Activity.Completed or Activity.Destroyed then return end
             Activity.Completed = true
+            Activity.CompletedAt = os.clock()
             Activity.Progress = 1
             Activity.Description = Message or "Complete"
             if Activities[1] == Activity then
@@ -12435,7 +12453,10 @@ do
                 FillTween:Play()
             end
             if Activity then
-                Activity:SetDescription(Detail.Text)
+                if Activity.Style == "Counter" then
+                    Activity:SetValue(Tracker.Value)
+                end
+                Activity:SetDescription(if Activity.Style == "Counter" then Tracker.Description else Detail.Text)
                 if Tracker.Completed then
                     Activity:Complete("Complete")
                 else
@@ -12491,7 +12512,10 @@ do
                 if Mark <= Initial then Reached[Mark] = true end
             end
             if Info.LiveActivity then
-                Activity = Library:CreateActivity({ Title = Tracker.Text, Icon = Info.Icon })
+                Activity = Library:CreateActivity({
+                    Title = Tracker.Text, Icon = Info.Icon,
+                    Style = if Info.LiveActivity == true then "Progress" else Info.LiveActivity,
+                })
             end
             Render(true)
         end
@@ -21644,7 +21668,15 @@ function Library:CreateWindow(WindowInfo)
 
             if not StepConnection then
                 StepConnection = RunService.RenderStepped:Connect(function(DeltaTime: number)
-                    FrameTime += (DeltaTime - FrameTime) * 0.1
+                    if ActiveTask and ActiveTask.Style == "Loading" and not ActiveTask.Completed then
+                    local Phase = (os.clock() - ActiveTask.StartedAt) * 6
+                    for Index, Dot in LoadingDots do
+                        local Lift = math.max(0, math.sin(Phase - Index * 0.9))
+                        Dot.Position = UDim2.new(1, -23 + (Index - 1) * 9, 0.5, -4 * Lift)
+                        Dot.BackgroundTransparency = 0.55 * (1 - Lift)
+                    end
+                end
+                FrameTime += (DeltaTime - FrameTime) * 0.1
                     PlaceUnit(FpsGraph, tostring(math.clamp(math.round(1 / math.max(FrameTime, 1e-4)), 0, 999)))
                 end)
             end
@@ -23907,7 +23939,30 @@ function Library:CreateWindow(WindowInfo)
         end
         local TaskTitle = TaskLabel(26, 5, -80, true)
         local TaskDetail = TaskLabel(26, 24, -36, false)
-        local TaskPercent = TaskLabel(-52, 5, 52, true)
+        local TaskHeight = 62
+        local TaskMetric = TaskLabel(-52, 5, 52, true)
+        local LoadingDots = {}
+        for Index = 1, 3 do
+            local Dot = New("Frame", {
+                BackgroundColor3 = "AccentColor", BorderSizePixel = 0,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(1, -23 + (Index - 1) * 9, 0.5, 0),
+                Size = UDim2.fromOffset(5, 5), Visible = false, Parent = TaskRow,
+            })
+            New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Dot })
+            LoadingDots[Index] = Dot
+        end
+
+        local function UpdateTaskMetric(Activity)
+            if Activity.Style == "Timer" then
+                local Seconds = math.floor((Activity.CompletedAt or os.clock()) - Activity.StartedAt)
+                TaskMetric.Text = string.format("%02d:%02d:%02d", Seconds // 3600, Seconds // 60 % 60, Seconds % 60)
+            elseif Activity.Style == "Counter" then
+                TaskMetric.Text = tostring(Activity.Value)
+            elseif Activity.Style == "Progress" then
+                TaskMetric.Text = string.format("%d%%", math.floor(Activity.Progress * 100))
+            end
+        end
         local TaskTrack = New("Frame", {
             BackgroundColor3 = Color3.fromRGB(61, 61, 68),
             Size = UDim2.new(1, -26, 0, 4), Position = UDim2.fromOffset(26, 48),
@@ -23994,6 +24049,14 @@ function Library:CreateWindow(WindowInfo)
             end
 
             StatConnection = RunService.RenderStepped:Connect(function(DeltaTime: number)
+                if ActiveTask and ActiveTask.Style == "Loading" and not ActiveTask.Completed then
+                    local Phase = (os.clock() - ActiveTask.StartedAt) * 6
+                    for Index, Dot in LoadingDots do
+                        local Lift = math.max(0, math.sin(Phase - Index * 0.9))
+                        Dot.Position = UDim2.new(1, -23 + (Index - 1) * 9, 0.5, -4 * Lift)
+                        Dot.BackgroundTransparency = 0.55 * (1 - Lift)
+                    end
+                end
                 FrameTime += (DeltaTime - FrameTime) * 0.1
                 Peak = math.max(Peak, DeltaTime)
                 Elapsed += DeltaTime
@@ -24004,6 +24067,7 @@ function Library:CreateWindow(WindowInfo)
                 end
                 Bars[#Bars].Size = UDim2.fromOffset(2, math.clamp(math.round(Peak * 480), 3, 17))
                 if ActiveTask then
+                    if ActiveTask.Style == "Timer" and not ActiveTask.Completed then UpdateTaskMetric(ActiveTask) end
                     Peak, Elapsed = 0, 0
                     return
                 end
@@ -24046,7 +24110,7 @@ function Library:CreateWindow(WindowInfo)
                 Width = math.min(Width, Available)
             end
             TweenService:Create(Island, IslandGlide, {
-                Size = UDim2.fromOffset(Width, ActiveTask and 62 or (Hovering and HoverHeight or RestHeight)),
+                Size = UDim2.fromOffset(Width, ActiveTask and TaskHeight or (Hovering and HoverHeight or RestHeight)),
                 BackgroundColor3 = IslandColor:Lerp(Library.Scheme.AccentColor, Hovering and 0.12 or 0.035),
             }):Play()
             TweenService:Create(IslandStroke, IslandFade, { Transparency = Hovering and 0.28 or 0.68 }):Play()
@@ -24071,10 +24135,33 @@ function Library:CreateWindow(WindowInfo)
                 if Changed then
                     TaskIcon = Library:ApplyIcon(TaskIcon, Library:GetCustomIcon(Activity.Icon))
                 end
+                local Style = Activity.Style
+                local Progress = Style == "Progress"
+                local Loading = Style == "Loading" and not Activity.Completed
+                local Detail = Activity.Description
+                if Detail == "" and Progress then Detail = "In progress" end
+                if Count > 1 then
+                    Detail = string.format("+%d queued", Count - 1) .. (if Detail ~= "" then "  ·  " .. Detail else "")
+                end
+                local Height = if Progress then 62 elseif Detail ~= "" then 48 else RestHeight
+                Changed = Changed or Height ~= TaskHeight
+                TaskHeight = Height
+                local Reserve = if Progress then 52 elseif Style == "Counter" then 94
+                    elseif Style == "Timer" then 74 elseif Loading then 28 else 0
+                local Y = if Progress then 5 elseif Detail ~= "" then 6 else (Height - 18) / 2
+                TaskIcon.Position = UDim2.fromOffset(0, if Progress then 12 else (Height - 18) / 2)
                 TaskTitle.Text = Activity.Title
-                TaskPercent.Text = string.format("%d%%", math.floor(Activity.Progress * 100))
-                local Detail = Activity.Description ~= "" and Activity.Description or "In progress"
-                TaskDetail.Text = if Count > 1 then string.format("+%d queued  ·  %s", Count - 1, Detail) else Detail
+                TaskTitle.Position = UDim2.fromOffset(26, Y)
+                TaskTitle.Size = UDim2.new(1, -(26 + Reserve + 6), 0, 18)
+                TaskDetail.Visible = Detail ~= ""
+                TaskDetail.Text = Detail
+                TaskDetail.Size = UDim2.new(1, if Progress then -36 else -(26 + Reserve + 6), 0, 18)
+                TaskMetric.Visible = Progress or Style == "Counter" or Style == "Timer"
+                TaskMetric.Position = UDim2.new(1, -Reserve, 0, if Progress then 5 else (Height - 18) / 2)
+                TaskMetric.Size = UDim2.fromOffset(Reserve, 18)
+                UpdateTaskMetric(Activity)
+                for _, Dot in LoadingDots do Dot.Visible = Loading end
+                TaskTrack.Visible = Progress
                 TaskFill.Size = UDim2.fromScale(Activity.Progress, 1)
             end
             if Changed and Minimized and Island.Visible then RefreshIsland() end

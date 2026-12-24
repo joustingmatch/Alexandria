@@ -1217,7 +1217,11 @@ export type Option =
     | ColorPicker
 
 --// Container Types
+export type ActivityStyle = "Progress" | "Status" | "Counter" | "Timer" | "Loading"
+
 export type ActivityInfo = {
+    Style: ActivityStyle?,
+    Value: (number | string)?,
     Title: string?,
     Icon: string?,
     Description: string?,
@@ -1226,6 +1230,12 @@ export type ActivityInfo = {
 }
 
 export type Activity = {
+    Style: ActivityStyle,
+    Value: number | string,
+    StartedAt: number,
+    CompletedAt: number?,
+    SetStyle: (self: Activity, Style: ActivityStyle) -> (),
+    SetValue: (self: Activity, Value: number | string) -> (),
     Title: string,
     Description: string,
     Icon: string,
@@ -1247,7 +1257,7 @@ export type ProgressTrackerInfo = {
     Value: number?,
     Visible: boolean?,
     ShowETA: boolean?,
-    LiveActivity: boolean?,
+    LiveActivity: (boolean | ActivityStyle)?,
     Milestones: { number }?,
     OnMilestone: ((number, ProgressTracker) -> ())?,
     OnComplete: ((ProgressTracker) -> ())?,
