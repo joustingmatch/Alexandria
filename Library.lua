@@ -9946,7 +9946,7 @@ do
                 end
             end
 
-            DisplayButton.Text = (Str == "" and "---" or Str)
+            DisplayButton.Text = if Str == "" then (Dropdown.Placeholder or "---") else Str
 
             DisplayImage = Library:ApplyIcon(DisplayImage, ValueImage)
             SetIconProperties(DisplayImage, { ImageTransparency = if ValueImage then 0 else 1 })
@@ -10933,7 +10933,9 @@ do
         Dropdown.Default = Defaults
         Dropdown.DefaultValues = Dropdown.Values
 
-        Options[Idx] = Dropdown
+        if Idx ~= nil then
+            Options[Idx] = Dropdown
+        end
 
         function Dropdown:Destroy()
             Dropdown.Destroyed = true
@@ -10973,7 +10975,9 @@ do
             end
 
             Groupbox:Resize()
-            Options[Idx] = nil
+            if Idx ~= nil then
+                Options[Idx] = nil
+            end
         end
 
         return Dropdown
@@ -11289,6 +11293,21 @@ do
             Type = "PriorityList",
         }
 
+        local PickerInfo = if typeof(Info.AddDropdown) == "table" then Info.AddDropdown else {}
+        local Editable = Info.AddDropdown == true or typeof(Info.AddDropdown) == "table"
+        local QuickMenu = Info.ContextMenu ~= false
+        local Catalog, Known = {}, {}
+        local Picker, RowMenu, MenuRow
+        local MenuButtons = {}
+        local function Remember(Values)
+            for _, Value in Values do
+                if not Known[Value] and not IsDropdownDivider(Value) then
+                    Known[Value] = true
+                    table.insert(Catalog, Value)
+                end
+            end
+        end
+
         local RowHeight = 26
         local RowGap = 3
         local RowPitch = RowHeight + RowGap
@@ -11332,12 +11351,48 @@ do
             Parent = Holder,
         })
 
+        if Editable then
+            -- The picker belongs to this control. Only the ordered list is saved and searched.
+            local Host = { Container = Holder, Elements = {}, Resize = function() end }
+            Picker = Funcs.AddDropdown(Host, nil, {
+                Values = {},
+                Searchable = PickerInfo.Searchable ~= false,
+                MaxVisibleDropdownItems = PickerInfo.MaxVisibleDropdownItems or 6,
+                FormatValue = PriorityList.FormatListValue,
+                AllowNull = true,
+                Callback = function(Value)
+                    if Value == nil or PriorityList.Destroyed then return end
+                    Picker.Value = nil
+                    if rawget(Picker, "Menu") then Picker.Menu:Close() end
+                    if not PriorityList.Disabled and not PriorityList.Dragging then
+                        PriorityList:AddItem(Value)
+                    end
+                    Picker:Display()
+                end,
+            })
+            Picker.Holder.Position = UDim2.new(0, 0, 1, -23)
+            HeaderHeight += 29
+        end
+
+        local function RefreshPicker()
+            if not Picker then return end
+            local Used, Available = {}, {}
+            for _, Value in PriorityList.Value do Used[Value] = true end
+            for _, Value in Catalog do
+                if not Used[Value] then table.insert(Available, Value) end
+            end
+            Picker.Placeholder = if #Available == 0 then "All items added" else PickerInfo.Placeholder or "+ Add item"
+            Picker:SetValues(Available)
+            local Disabled = PriorityList.Disabled or #Available == 0
+            if Picker.Disabled ~= Disabled then Picker:SetDisabled(Disabled) end
+        end
+
         local Box = New("ScrollingFrame", {
             AnchorPoint = Vector2.new(0, 1),
             BackgroundColor3 = "MainColor",
             CanvasSize = UDim2.fromOffset(0, 0),
             ClipsDescendants = true,
-            Position = UDim2.fromScale(0, 1),
+            Position = UDim2.new(0, 0, 1, Editable and -29 or 0),
             ScrollBarImageColor3 = "FontColor",
             ScrollBarImageTransparency = 0.6,
             ScrollBarThickness = 2,
@@ -11442,6 +11497,9 @@ do
             }):Play()
 
             Row.NameLabel.TextTransparency = if Disabled then 0.7 else 0
+            if Row.More then
+                Row.More.TextTransparency = if Disabled then 0.8 elseif Hovered then 0 else 0.35
+            end
             if Row.RankLabel then
                 Row.RankLabel.TextTransparency = if Disabled then 0.75 else 0.15
             end
@@ -11575,7 +11633,111 @@ do
             return CloneList(PriorityList.Value)
         end
 
+        local function CloseRowMenu()
+            if RowMenu and RowMenu.Active then RowMenu:Close() end
+            MenuRow = nil
+        end
+
+        local function Reveal(Index)
+            local Top = (Index - 1) * RowPitch
+            local Low = math.max(0, Top - (PriorityList.MaxRows - 1) * RowPitch)
+            local Scale = Library.DPIScale
+            Box.CanvasPosition = Vector2.new(0, math.clamp(Box.CanvasPosition.Y, Low * Scale, Top * Scale))
+        end
+
+        function PriorityList:Move(From, To)
+            if PriorityList.Destroyed or PriorityList.Dragging then return false end
+            CloseRowMenu()
+            if not Rows[From] or not Rows[To] or not MoveRow(From, To, true) then return false end
+            Reveal(To)
+            PriorityList:RunChanged()
+            return true
+        end
+
+        function PriorityList:AddItem(Value)
+            if PriorityList.Destroyed or PriorityList.Dragging or Value == nil or IsDropdownDivider(Value)
+                or table.find(PriorityList.Value, Value) then return false end
+            local Values = PriorityList:Get()
+            table.insert(Values, Value)
+            PriorityList:SetValues(Values, false, true)
+            Reveal(#Rows)
+            PriorityList:RunChanged()
+            return true
+        end
+
+        function PriorityList:RemoveItem(Index)
+            if PriorityList.Destroyed or PriorityList.Dragging or not Rows[Index] then return false end
+            local Values = PriorityList:Get()
+            table.remove(Values, Index)
+            PriorityList:SetValues(Values, false)
+            return true
+        end
+
+        -- Reuse one lazily built menu per list, including after rows are rebuilt.
+        local function OpenRowMenu(Row)
+            if PriorityList.Disabled or PriorityList.Dragging or PriorityList.Destroyed then return end
+            local ToggleOff = RowMenu and RowMenu.Active and MenuRow == Row
+            CloseRowMenu()
+            if ToggleOff then return end
+            MenuRow = Row
+            if not RowMenu then
+                local Height = if Editable then 140 else 112
+                RowMenu = Library:AddContextMenu(Box, UDim2.fromOffset(144, Height), function()
+                    local Scale = Library.DPIScale
+                    local View = ScreenGui.AbsoluteSize
+                    if not MenuRow then return { 0, 0 } end
+                    local Bottom = MenuRow.Frame.AbsolutePosition.Y + MenuRow.Frame.AbsoluteSize.Y
+                    local Y = if Bottom + (Height + 4) * Scale <= View.Y then Bottom + 3
+                        else MenuRow.Frame.AbsolutePosition.Y - Height * Scale - 3
+                    local X = math.clamp(Box.AbsolutePosition.X + Box.AbsoluteSize.X - 144 * Scale, 0, math.max(0, View.X - 144 * Scale))
+                    return { X - Box.AbsolutePosition.X, math.max(0, Y) - Box.AbsolutePosition.Y }
+                end)
+                local Actions = { "Move to top", "Move up", "Move down", "Move to bottom" }
+                if Editable then table.insert(Actions, "Remove") end
+                for Index, Text in Actions do
+                    local Button = New("TextButton", {
+                        BackgroundTransparency = 1,
+                        Position = UDim2.fromOffset(0, (Index - 1) * 28),
+                        Size = UDim2.new(1, 0, 0, 28),
+                        BackgroundColor3 = "AccentColor",
+                        Text = Text,
+                        TextSize = 13,
+                        TextColor3 = if Index == 5 then "RedColor" else "FontColor",
+                        Parent = RowMenu.Menu,
+                    })
+                    MenuButtons[Index] = Button
+                    table.insert(PriorityList.Connections, Button.MouseEnter:Connect(function()
+                        if Button.TextTransparency == 0 then Button.BackgroundTransparency = 0.87 end
+                    end))
+                    table.insert(PriorityList.Connections, Button.MouseLeave:Connect(function()
+                        Button.BackgroundTransparency = 1
+                    end))
+                    table.insert(PriorityList.Connections, Button.Activated:Connect(function()
+                        if Button.TextTransparency > 0 then return end
+                        local Target = MenuRow
+                        CloseRowMenu()
+                        if not Target or PriorityList.Disabled or Rows[Target.Index] ~= Target then return end
+                        local From = Target.Index
+                        if Index == 5 then
+                            PriorityList:RemoveItem(From)
+                        else
+                            local Destinations = { 1, From - 1, From + 1, #Rows }
+                            PriorityList:Move(From, Destinations[Index])
+                        end
+                    end))
+                end
+                table.insert(PriorityList.Connections, Box:GetPropertyChangedSignal("CanvasPosition"):Connect(CloseRowMenu))
+            end
+            for Index, Button in MenuButtons do
+                local Blocked = (Index <= 2 and Row.Index == 1) or (Index >= 3 and Index <= 4 and Row.Index == #Rows)
+                Button.BackgroundTransparency = 1
+                Button.TextTransparency = if Blocked then 0.65 else 0
+            end
+            RowMenu:Open()
+        end
+
         local function BeginDrag(Row, Input: InputObject)
+            CloseRowMenu()
             if PriorityList.Disabled or PriorityList.Destroyed or PriorityList.Dragging or #Rows <= 1 then
                 return
             end
@@ -11673,6 +11835,7 @@ do
         end
 
         local function ClearRows()
+            CloseRowMenu()
             for _, Conn in RowConnections do
                 Conn:Disconnect()
             end
@@ -11680,6 +11843,8 @@ do
 
             for _, Row in Rows do
                 StopTween(Row.SlideTween, true)
+                local CornerIndex = table.find(Library.Corners, Row.Corner)
+                if CornerIndex then table.remove(Library.Corners, CornerIndex) end
                 if Row.Frame then
                     Row.Frame:Destroy()
                 end
@@ -11713,13 +11878,11 @@ do
                     Transparency = 0.45,
                     Parent = Frame,
                 })
-                table.insert(
-                    Library.Corners,
-                    New("UICorner", {
-                        CornerRadius = UDim.new(0, math.max(Library.CornerRadius / 2, 3)),
-                        Parent = Frame,
-                    })
-                )
+                local Corner = New("UICorner", {
+                    CornerRadius = UDim.new(0, math.max(Library.CornerRadius / 2, 3)),
+                    Parent = Frame,
+                })
+                table.insert(Library.Corners, Corner)
 
                 --// Left grip handle: on touch devices only this starts a drag so swipes still scroll
                 local GripHit = New("TextButton", {
@@ -11760,7 +11923,7 @@ do
                     LeftX += 20
                 end
 
-                local RightPad = if PriorityList.Arrows then 46 else 8
+                local RightPad = (if PriorityList.Arrows then 46 else 8) + (if QuickMenu then 24 else 0)
                 local NameLabel = New("TextLabel", {
                     BackgroundTransparency = 1,
                     FontFace = "Font",
@@ -11778,6 +11941,7 @@ do
                 local Row = {
                     Frame = Frame,
                     Stroke = Stroke,
+                    Corner = Corner,
                     GripIcon = GripIcon,
                     RankLabel = RankLabel,
                     NameLabel = NameLabel,
@@ -11788,6 +11952,23 @@ do
                     Hovered = false,
                     SlideTween = nil,
                 }
+
+                if QuickMenu then
+                    Row.More = New("TextButton", {
+                        AnchorPoint = Vector2.new(1, 0.5),
+                        BackgroundTransparency = 1,
+                        Position = UDim2.new(1, PriorityList.Arrows and -45 or -3, 0.5, 0),
+                        Size = UDim2.fromOffset(23, RowHeight),
+                        TextColor3 = "FontColor",
+                        Text = "⋯",
+                        TextSize = 17,
+                        ZIndex = 3,
+                        Parent = Frame,
+                    })
+                    table.insert(RowConnections, Row.More.Activated:Connect(function()
+                        OpenRowMenu(Row)
+                    end))
+                end
 
                 --// Up / Down step buttons
                 if PriorityList.Arrows then
@@ -11862,10 +12043,12 @@ do
                 end))
                 table.insert(RowConnections, Frame.InputBegan:Connect(function(Input: InputObject)
                     if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                        if PriorityList.Arrows and Input.Position.X >= Frame.AbsolutePosition.X + Frame.AbsoluteSize.X - 46 then
+                        if (PriorityList.Arrows or QuickMenu) and Input.Position.X >= Frame.AbsolutePosition.X + Frame.AbsoluteSize.X - RightPad * Library.DPIScale then
                             return
                         end
                         task.spawn(BeginDrag, Row, Input)
+                    elseif QuickMenu and Input.UserInputType == Enum.UserInputType.MouseButton2 then
+                        OpenRowMenu(Row)
                     end
                 end))
 
@@ -11876,11 +12059,25 @@ do
             SyncValueFromRows()
             LayoutRows(false)
             UpdateBoxHeight()
+            RefreshPicker()
             PriorityList:Display()
         end
 
         function PriorityList:SetValue(Order: { any }, SkipCallback: boolean?)
             if typeof(Order) ~= "table" then
+                return
+            end
+
+            if Editable then
+                -- Saved orders include membership. Removed items must stay out on reload.
+                local Selected, Seen = {}, {}
+                for _, Value in Order do
+                    if Known[Value] and not Seen[Value] then
+                        table.insert(Selected, Value)
+                        Seen[Value] = true
+                    end
+                end
+                PriorityList:SetValues(Selected, false, SkipCallback)
                 return
             end
 
@@ -11924,6 +12121,17 @@ do
             local Previous = CloneList(PriorityList.Value)
             local Incoming = if typeof(Values) == "table" then CloneList(Values) else {}
 
+            if Editable then
+                Remember(Incoming)
+                local Unique, Seen = {}, {}
+                for _, Value in Incoming do
+                    if Known[Value] and not Seen[Value] then
+                        Seen[Value] = true
+                        table.insert(Unique, Value)
+                    end
+                end
+                Incoming = Unique
+            end
             local Ordered
             if KeepOrder == false then
                 PendingOrder = {}
@@ -11946,6 +12154,8 @@ do
 
         function PriorityList:SetDisabled(Disabled: boolean)
             PriorityList.Disabled = Disabled == true
+            if PriorityList.Disabled then CloseRowMenu() end
+            if Picker then Picker:SetDisabled(PriorityList.Disabled or #Picker.Values == 0) end
             Box.ScrollingEnabled = not PriorityList.Disabled
             Label.TextTransparency = if PriorityList.Disabled then 0.8 else 0
             DescLabel.TextTransparency = if PriorityList.Disabled then 0.8 else 0
@@ -11957,6 +12167,10 @@ do
 
         function PriorityList:SetVisible(Visible: boolean)
             PriorityList.Visible = Visible == true
+            if not PriorityList.Visible then
+                CloseRowMenu()
+                if Picker and rawget(Picker, "Menu") then Picker.Menu:Close() end
+            end
             Holder.Visible = PriorityList.Visible
             Groupbox:Resize()
         end
@@ -11985,6 +12199,8 @@ do
             PriorityList.Dragging = false
             ActiveDragRow = nil
             ClearRows()
+            if RowMenu then RowMenu:Destroy() end
+            if Picker then Picker:Destroy() end
 
             for _, Connection in PriorityList.Connections do
                 Connection:Disconnect()
@@ -12008,7 +12224,13 @@ do
             Options[Idx] = nil
         end
 
-        PriorityList:SetValues(Info.Values, false, true)
+        if Editable then
+            Remember(PickerInfo.Values or Info.Values)
+            Remember(Info.Values)
+        end
+        local Initial = if Info.AddDropdown == true then {} else Info.Values
+        if Editable and Info.Default then Initial = Info.Default end
+        PriorityList:SetValues(Initial, false, true)
         PriorityList:SetDisabled(PriorityList.Disabled)
 
         PriorityList.Holder = Holder
@@ -17889,6 +18111,10 @@ function Library:CreateWindow(WindowInfo)
             Tree.Layout.FillDirection = if Side then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal
             Tree.Holder.AutomaticSize = if Side then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
             Tree.Holder.Size = if Side then UDim2.new(1, 0, 0, 0) else UDim2.fromOffset(0, TabBarHeight)
+            Tree.ItemsLayout.FillDirection = Tree.Layout.FillDirection
+            Tree.Items.AutomaticSize = Tree.Holder.AutomaticSize
+            Tree.Items.Size = Tree.Holder.Size
+            Tree.Items.Visible = not Side or Tree.Expanded == true
         end
         if Entry.Indent then
             Entry.Indent.Visible = Side
@@ -17897,7 +18123,7 @@ function Library:CreateWindow(WindowInfo)
                 Entry.Padding.PaddingLeft = UDim.new(0, 2)
             end
         end
-        Entry.Gradient.Enabled = Side and not Entry.Indent
+        Entry.Gradient.Enabled = Side
         Entry.Stroke.Enabled = not Side
         Entry.Button.BackgroundColor3 = Library.Registry[Entry.Button].BackgroundColor3()
         if Entry.Refresh then
@@ -18541,7 +18767,7 @@ function Library:CreateWindow(WindowInfo)
         do
             TabButton, TabLabel, TabIcon, TabStroke, _TabEntry =
                 CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabRow,
-                    if SidebarParent then SidebarParent.Tree.Holder else Category and Category.Items)
+                    if SidebarParent then SidebarParent.Tree.Items else Category and Category.Items)
             if SidebarParent then
                 _TabEntry.Indent = New("Frame", {
                     BackgroundTransparency = 1,
@@ -18549,13 +18775,6 @@ function Library:CreateWindow(WindowInfo)
                     Size = UDim2.fromOffset(14 + 14 * SidebarParent.Depth, 18),
                     Parent = TabButton,
                 })
-                _TabEntry.Marker = New("Frame", {
-                    BackgroundColor3 = "AccentColor",
-                    BackgroundTransparency = 1,
-                    Size = UDim2.fromOffset(3, 18),
-                    Parent = _TabEntry.Indent,
-                })
-                New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = _TabEntry.Marker })
                 ApplyTabButtonLayout(_TabEntry)
             end
 
@@ -19780,6 +19999,10 @@ function Library:CreateWindow(WindowInfo)
 
         function Tab:SetSelected(Selected: boolean)
             Tab.Selected = Selected == true
+            if Tab.Tree then
+                Tab.Tree.Expanded = Tab.Selected or Tab.ActiveChild ~= nil
+                Tab.Tree.Items.Visible = WindowInfo.TabLayout ~= "Side" or Tab.Tree.Expanded
+            end
 
             --// One tween set per switch: the old one is cancelled so a fast click-through
             --// picks up from where the last switch got to instead of snapping
@@ -19800,11 +20023,7 @@ function Library:CreateWindow(WindowInfo)
             end
 
             --// Sub-tabs share one sliding pill instead of each filling their own button
-            local Indented = SidebarParent and WindowInfo.TabLayout == "Side"
-            if SidebarParent then
-                Tween(_TabEntry.Marker, { BackgroundTransparency = if Selected then 0 else 1 })
-            end
-            Tween(TabButton, { BackgroundTransparency = if Selected and not ParentTab and not Indented then 0 else 1 })
+            Tween(TabButton, { BackgroundTransparency = if Selected and not ParentTab then 0 else 1 })
             Tween(TabStroke, { Transparency = if Selected and not ParentTab then 0 else 1 })
             local Highlight = Selected or (WindowInfo.TabLayout == "Side" and Tab.ActiveChild ~= nil)
             SetTabWeight(TabLabel, Highlight, ParentTab ~= nil)
@@ -19921,7 +20140,13 @@ function Library:CreateWindow(WindowInfo)
                     SortOrder = Enum.SortOrder.LayoutOrder,
                     Parent = Holder,
                 })
-                Tab.Tree = { Holder = Holder, Layout = List }
+                local Items = New("Frame", { BackgroundTransparency = 1, Parent = Holder })
+                local ItemsLayout = New("UIListLayout", {
+                    Padding = List.Padding,
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Parent = Items,
+                })
+                Tab.Tree = { Holder = Holder, Layout = List, Items = Items, ItemsLayout = ItemsLayout, Expanded = Tab.Selected }
                 _TabEntry.Tree = Tab.Tree
                 TabButton.LayoutOrder = -2147483648
                 TabButton.Parent = Holder

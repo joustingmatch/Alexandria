@@ -297,6 +297,9 @@ export type DropdownInfo = {
 }
 
 export type PriorityListInfo = {
+    AddDropdown: (boolean | { Values: { any }?, Placeholder: string?, Searchable: boolean?, MaxVisibleDropdownItems: number? })?,
+    Default: { any }?,
+    ContextMenu: boolean?,
     Text: string?,
     Description: string?,
     Values: { any }?,
@@ -982,6 +985,9 @@ export type Divider = {
 }
 
 export type PriorityList = {
+    Move: (self: PriorityList, From: number, To: number) -> boolean,
+    AddItem: (self: PriorityList, Value: any) -> boolean,
+    RemoveItem: (self: PriorityList, Index: number) -> boolean,
     Type: "PriorityList",
     Text: string?,
     Description: string?,

@@ -64,7 +64,7 @@ local Tabs = {
 	Settings = Misc:AddTab("Settings", "settings"),
 }
 
--- Sidebar pages stay indented under their parent. Select Farm to return to its last page.
+-- Sidebar pages appear while their parent is active. Select Farm to return to its last page.
 local Farm = Main:AddTab("Farm", "crown")
 local FarmMain = Farm:AddTab("Main", "swords")
 local Priority = Farm:AddTab("Priority", "layers")
@@ -330,7 +330,9 @@ local Priority = Tabs.Pickers:AddGroupbox({
 Priority:AddPriorityList("TaskOrder", {
 	Text = "Task Order",
 	Description = "Top task runs first",
-	Values = { "Collect", "Upgrade", "Sell", "Claim Rewards" },
+	AddDropdown = true, -- Right-click or tap ... to move or remove. ContextMenu = false hides the menu.
+	Values = { "Collect", "Upgrade", "Sell", "Claim Rewards", "Craft", "Restock" },
+	Default = { "Collect", "Upgrade", "Sell", "Claim Rewards" },
 	MaxRows = 6,
 	Callback = function(Order)
 		print("Task order:", table.concat(Order, " > "))
