@@ -5022,6 +5022,251 @@ function Library:OnUnload(Callback)
     table.insert(Library.UnloadSignals, Callback)
 end
 
+-- Standalone HUD. Game adapters supply the layout once and push only changed rows.
+function Library:CreateStatusWindow(Info)
+    Info = Info or {}
+    local Panel = { Destroyed = false, Collapsed = Info.Collapsed == true }
+    local Updates, Tweens = {}, {}
+    local Sections = Info.Sections or {}
+    local Seen = {}
+    for _, Section in Sections do
+        for _, Row in Section.Rows do
+            if Row.Id then
+                assert(not Seen[Row.Id], "Duplicate status row: " .. Row.Id)
+                Seen[Row.Id] = true
+            end
+        end
+    end
+
+    local function Frame(Parent, X, Y, Width, Height, Color, Radius)
+        local Box = New("Frame", {
+            BackgroundTransparency = if Color then 0 else 1,
+            BackgroundColor3 = Color or "MainColor",
+            Position = UDim2.fromOffset(X, Y),
+            Size = UDim2.new(if Width <= 0 then 1 else 0, Width, 0, Height),
+            Parent = Parent,
+        })
+        if Radius then New("UICorner", { CornerRadius = UDim.new(0, Radius), Parent = Box }) end
+        return Box
+    end
+
+    local function Label(Parent, Text, X, Y, Size, Bold, Right)
+        return New("TextLabel", {
+            BackgroundTransparency = 1, RichText = false,
+            Text = tostring(Text or ""), TextSize = Size,
+            FontFace = if Bold then "FontBold" else "FontMedium",
+            TextColor3 = if Bold then "FontColor" else "MutedFontColor",
+            TextXAlignment = if Right then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(X, Y), Size = UDim2.new(1, -X, 0, 18),
+            Parent = Parent,
+        })
+    end
+
+    local function Icon(Parent, Asset, X, Y, Size, Color)
+        return Library:CreateIcon(Library:GetCustomIcon(Asset), {
+            Position = UDim2.fromOffset(X, Y), Size = UDim2.fromOffset(Size, Size),
+            ImageColor3 = Color or "WhiteColor", Parent = Parent,
+        })
+    end
+
+    local Root = Frame(ScreenGui, 12, 16, 280, 52, "BackgroundColor", 12)
+    Root.Name = "LiveStatusWindow"
+    Root.Position = Info.Position or Root.Position
+    Root.ZIndex = 25
+    Root.Visible = Info.Visible ~= false
+    New("UIStroke", { Color = "OutlineColor", Parent = Root })
+    local Scale = New("UIScale", { Scale = Library.DPIScale, Parent = Root })
+    table.insert(Library.Scales, Scale)
+    local Header = Frame(Root, 0, 0, -40, 52)
+    Library:MakeDraggable(Root, Header, true)
+    Icon(Header, Info.Icon or "activity", 13, 16, 20, "AccentColor")
+    local Title = Label(Header, Info.Title or "Live Status", 42, 8, 14, true)
+    local Subtitle = Label(Header, Info.Subtitle, 42, 26, 11, false)
+    function Panel:SetSubtitle(Text)
+        if self.Destroyed then return end
+        Subtitle.Text = Text or ""
+        Title.Position = UDim2.fromOffset(42, if Subtitle.Text == "" then 17 else 8)
+    end
+    Panel:SetSubtitle(Info.Subtitle)
+    local Fold = New("TextButton", {
+        BackgroundTransparency = 1, Text = "", Size = UDim2.fromOffset(40, 52),
+        Position = UDim2.new(1, -40, 0, 0), Parent = Root,
+    })
+    local Chevron = Icon(Fold, "chevron-down", 11, 18, 16, "MutedFontColor")
+    local Body = New("ScrollingFrame", {
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+        ScrollBarImageColor3 = "OutlineColor", ScrollingDirection = Enum.ScrollingDirection.Y,
+        Position = UDim2.fromOffset(0, 52), Parent = Root,
+    })
+
+    local Cards = {}
+    local LayoutDirty = false
+    local function MakeRow(Card, Row)
+        local Kind = Row.Type or "Stat"
+        local Height = if Kind == "Profile" then 54 elseif Kind == "Bar" then 36 elseif Kind == "Icons" then 38 else 21
+        local Line = Frame(Card, 10, 0, -20, Height)
+        local State = table.clone(Row)
+        local Render
+        if Kind == "Profile" then
+            local Tile = Frame(Line, 0, 2, 46, 46, "BackgroundColor", 8)
+            local Portrait = Icon(Tile, State.Image or "user", 3, 3, 40)
+            New("UICorner", { CornerRadius = UDim.new(0, 6), Parent = Portrait })
+            local Name = Label(Line, "", 56, 5, 14, true)
+            local Detail = Label(Line, "", 56, 25, 12, false)
+            Render = function(Patch)
+                Name.Text = State.Label or ""
+                Detail.Text = tostring(State.Value or "")
+                FillInstance({ TextColor3 = State.Color or "MutedFontColor" }, Detail)
+                if Patch.Image then Library:ApplyIcon(Portrait, Library:GetCustomIcon(Patch.Image)) end
+            end
+        elseif Kind == "Icons" then
+            local Slots = {}
+            Render = function()
+                local Icons = State.Icons or {}
+                if Line.Visible ~= (#Icons > 0) then
+                    Line.Visible = #Icons > 0
+                    LayoutDirty = true
+                end
+                for Index, Asset in Icons do
+                    local Slot = Slots[Index]
+                    if not Slot then
+                        Slot = Icon(Line, Asset, 0, 4, 28)
+                        Slots[Index] = Slot
+                    else
+                        Library:ApplyIcon(Slot, Library:GetCustomIcon(Asset))
+                    end
+                    Slot.Visible = true
+                    Slot.Position = UDim2.new((Index - 1) / #Icons, 0, 0, 4)
+                    Slot.Size = UDim2.new(1 / #Icons, -4, 0, 28)
+                end
+                for Index = #Icons + 1, #Slots do Slots[Index].Visible = false end
+            end
+        else
+            local Bar = Kind == "Bar"
+            local Caption = Label(Line, State.Label, 0, 0, 12, false)
+            local Value = Label(Line, "", 0, 0, 12, true, true)
+            local Split = if Bar then 0.37 else 0.46
+            Caption.Size = UDim2.new(Split, -4, 0, 18)
+            Value.Position = UDim2.fromScale(Split, 0)
+            Value.Size = UDim2.new(1 - Split, 0, 0, 18)
+            local Fill
+            if Bar then
+                local Track = Frame(Line, 0, 23, 0, 5, "OutlineColor", 3)
+                Fill = Frame(Track, 0, 0, 0, 5, State.Color or "AccentColor", 3)
+            end
+            Render = function(Patch, Instant)
+                Caption.Text = State.Label or ""
+                if not Fill then
+                    Value.Text = tostring(State.Value or "")
+                    if Instant or Patch.Color then FillInstance({ TextColor3 = State.Color or "FontColor" }, Value) end
+                    return
+                end
+                local Current, Max = tonumber(State.Value) or 0, tonumber(State.Max) or 0
+                local Fraction = if Max > 0 then math.clamp(Current / Max, 0, 1) else 0
+                Value.Text = string.format("%g / %g   %d%%", Current, Max, math.round(Fraction * 100))
+                if Instant or Patch.Color then
+                    FillInstance({ TextColor3 = State.Color or "AccentColor" }, Value)
+                    FillInstance({ BackgroundColor3 = State.Color or "AccentColor" }, Fill)
+                end
+                local Size = UDim2.fromScale(Fraction, 1)
+                StopTween(Tweens[Fill], true)
+                Tweens[Fill] = nil
+                if Fill.Size == Size or Instant or Panel.Collapsed or not Root.Visible then
+                    Fill.Size = Size
+                else
+                    local Tween = TweenService:Create(Fill, Library.TweenInfo, { Size = Size })
+                    Tweens[Fill] = Tween
+                    Tween:Play()
+                end
+            end
+        end
+        Render({}, true)
+        if Row.Id then
+            Updates[Row.Id] = function(Change)
+                local Patch = if typeof(Change) == "table" then Change else { Value = Change }
+                for Key, Value in Patch do State[Key] = Value end
+                Render(Patch, false)
+            end
+        end
+        return { Line = Line, Height = Height }
+    end
+
+    for _, Section in Sections do
+        local Card = Frame(Body, 7, 0, -14, 0, "MainColor", 8)
+        local Y = 8
+        if Section.Title then
+            if Section.Icon then Icon(Card, Section.Icon, 10, 10, 15, "MutedFontColor") end
+            Label(Card, Section.Title, if Section.Icon then 32 else 10, 8, 12, true)
+            Y = 34
+        end
+        local Rows = {}
+        for _, Row in Section.Rows do table.insert(Rows, MakeRow(Card, Row)) end
+        table.insert(Cards, { Frame = Card, Start = Y, Rows = Rows })
+    end
+
+    local function Resize()
+        LayoutDirty = false
+        local ContentHeight = 0
+        for _, Card in Cards do
+            local Y = Card.Start
+            for _, Row in Card.Rows do
+                if Row.Line.Visible then
+                    Row.Line.Position = UDim2.fromOffset(10, Y)
+                    Y += Row.Height
+                end
+            end
+            Card.Frame.Position = UDim2.fromOffset(7, ContentHeight)
+            Card.Frame.Size = UDim2.new(1, -14, 0, Y + 6)
+            ContentHeight += Y + 13
+        end
+        Body.CanvasSize = UDim2.fromOffset(0, ContentHeight)
+        local View = ScreenGui.AbsoluteSize / Scale.Scale
+        local Width = math.min(math.max(Info.Width or 280, 200), math.max(1, View.X - 24))
+        local Height = math.min(ContentHeight, math.max(0, (Info.MaxHeight or 640) - 52), math.max(0, View.Y - 84))
+        Root.Size = UDim2.fromOffset(Width, 52 + (if Panel.Collapsed then 0 else Height))
+        Body.Size = UDim2.new(1, 0, 0, Height)
+        Body.Visible = not Panel.Collapsed
+        Chevron.Rotation = if Panel.Collapsed then 0 else 180
+    end
+    local ViewSignal = ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(Resize)
+    Scale:GetPropertyChangedSignal("Scale"):Connect(Resize)
+    Resize()
+
+    function Panel:SetCollapsed(Collapsed)
+        if self.Destroyed then return end
+        self.Collapsed = Collapsed
+        Resize()
+    end
+    Fold.Activated:Connect(function() Panel:SetCollapsed(not Panel.Collapsed) end)
+    function Panel:SetVisible(Visible)
+        if not self.Destroyed then Root.Visible = Visible end
+    end
+    function Panel:Update(Changes)
+        if self.Destroyed then return end
+        for Id, Change in Changes do
+            if Updates[Id] then Updates[Id](Change) end
+        end
+        if LayoutDirty then Resize() end
+    end
+    local function OnUnload() Panel:Destroy() end
+    function Panel:Destroy()
+        if self.Destroyed then return end
+        self.Destroyed = true
+        ViewSignal:Disconnect()
+        for _, Tween in Tweens do StopTween(Tween, true) end
+        table.clear(Tweens)
+        table.clear(Updates)
+        local Index = table.find(Library.Scales, Scale)
+        if Index then table.remove(Library.Scales, Index) end
+        local Hook = table.find(Library.UnloadSignals, OnUnload)
+        if Hook then table.remove(Library.UnloadSignals, Hook) end
+        Root:Destroy()
+    end
+    Library:OnUnload(OnUnload)
+    return Panel
+end
+
 local BaseAddons, BaseGroupbox = {}, {}
 do
     local Funcs = {}

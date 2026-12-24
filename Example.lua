@@ -507,6 +507,80 @@ local Feedback = Tabs.Layout:AddGroupbox({
 	IconName = "bell",
 })
 
+-- Live Status Window. Supply a different Sections array per game.PlaceId.
+-- Update accepts a value or a partial row, e.g. Status:Update({ Health = { Value = 75, Max = 120 } }).
+do
+	local Player = game:GetService("Players").LocalPlayer
+	local Started = os.clock()
+	local Places = {
+		-- Replace the sample ID and attribute names with your game's data.
+		[123456789] = {
+			Title = "Dungeon run",
+			Section = { Title = "Run rewards", Icon = "trophy", Rows = {
+				{ Id = "Gold", Label = "Gold" },
+				{ Id = "XP", Type = "Bar", Label = "XP", Color = Color3.fromRGB(245, 191, 66) },
+			} },
+			Read = function()
+				return {
+					Gold = Player:GetAttribute("Gold") or 0,
+					XP = { Value = Player:GetAttribute("XP") or 0, Max = Player:GetAttribute("NextLevelXP") or 100 },
+				}
+			end,
+		},
+	}
+	local Profile = Places[game.PlaceId]
+	local Config = {
+		Title = if Profile then Profile.Title else "Live Status",
+		Subtitle = "Waiting for character",
+		Visible = false,
+		Sections = {
+			{ Title = "Player", Icon = "user", Rows = {
+				{ Type = "Profile", Label = Player.DisplayName, Value = "@" .. Player.Name,
+					Image = "rbxthumb://type=AvatarHeadShot&id=" .. Player.UserId .. "&w=150&h=150" },
+				{ Id = "Health", Type = "Bar", Label = "Health", Color = Color3.fromRGB(98, 214, 132) },
+				{ Id = "Tools", Type = "Icons", Icons = {} },
+			} },
+			{ Title = "This session", Icon = "clock", Rows = {
+				{ Id = "Time", Label = "Time" },
+				{ Id = "Players", Label = "Players" },
+				{ Id = "Equipped", Label = "Equipped" },
+			} },
+		},
+	}
+	if Profile then table.insert(Config.Sections, Profile.Section) end
+	local Status = Library:CreateStatusWindow(Config)
+	local Enabled = false
+	Feedback:AddToggle("ShowLiveStatus", {
+		Text = "Live Status Window",
+		Default = false,
+		Callback = function(Value)
+			Enabled = Value
+			Status:SetVisible(Value)
+		end,
+	})
+	task.spawn(function()
+		local Players = game:GetService("Players")
+		while not Status.Destroyed do
+			if Enabled then
+				local Character = Player.Character
+				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+				local Tool = Character and Character:FindFirstChildOfClass("Tool")
+				local Seconds = math.floor(os.clock() - Started)
+				Status:SetSubtitle(if Humanoid and Humanoid.Health > 0 then "In game" else "Waiting for character")
+				Status:Update({
+					Health = { Value = if Humanoid then math.round(Humanoid.Health) else 0, Max = if Humanoid then math.round(Humanoid.MaxHealth) else 0 },
+					Tools = { Icons = if Tool and Tool.TextureId ~= "" then { Tool.TextureId } else {} },
+					Time = string.format("%02d:%02d:%02d", Seconds // 3600, Seconds // 60 % 60, Seconds % 60),
+					Players = string.format("%d / %d", #Players:GetPlayers(), Players.MaxPlayers),
+					Equipped = if Tool then Tool.Name else "None",
+				})
+				if Profile then Status:Update(Profile.Read()) end
+			end
+			task.wait(1)
+		end
+	end)
+end
+
 Feedback:AddButton("Notify", function()
 	Library:Notify({
 		Title = "Config saved",

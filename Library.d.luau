@@ -1217,6 +1217,42 @@ export type Option =
     | ColorPicker
 
 --// Container Types
+export type StatusFields = {
+    Label: string?,
+    Value: (string | number)?,
+    Max: number?,
+    Color: Color3?,
+    Image: string?,
+    Icons: { string }?,
+}
+
+export type StatusRow = StatusFields & {
+    Id: string?,
+    Type: ("Stat" | "Bar" | "Profile" | "Icons")?,
+}
+
+export type StatusWindowInfo = {
+    Title: string?,
+    Subtitle: string?,
+    Icon: string?,
+    Position: UDim2?,
+    Width: number?,
+    MaxHeight: number?,
+    Visible: boolean?,
+    Collapsed: boolean?,
+    Sections: { { Title: string?, Icon: string?, Rows: { StatusRow } } },
+}
+
+export type StatusWindow = {
+    Destroyed: boolean,
+    Collapsed: boolean,
+    Update: (self: StatusWindow, Changes: { [string]: number | string | StatusFields }) -> (),
+    SetSubtitle: (self: StatusWindow, Text: string) -> (),
+    SetVisible: (self: StatusWindow, Visible: boolean) -> (),
+    SetCollapsed: (self: StatusWindow, Collapsed: boolean) -> (),
+    Destroy: (self: StatusWindow) -> (),
+}
+
 export type ActivityStyle = "Progress" | "Status" | "Counter" | "Timer" | "Loading"
 
 export type ActivityInfo = {
@@ -1969,6 +2005,7 @@ export type Window = {
 
 --// Main Library Type
 export type Library = {
+    CreateStatusWindow: (self: Library, Info: StatusWindowInfo) -> StatusWindow,
     CreateActivity: (self: Library, Info: ActivityInfo?) -> Activity,
     DropdownDivider: (self: Library, Title: string?) -> DropdownDivider,
     -- Properties
