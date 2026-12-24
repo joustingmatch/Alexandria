@@ -18112,9 +18112,7 @@ function Library:CreateWindow(WindowInfo)
             Tree.Holder.AutomaticSize = if Side then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
             Tree.Holder.Size = if Side then UDim2.new(1, 0, 0, 0) else UDim2.fromOffset(0, TabBarHeight)
             Tree.ItemsLayout.FillDirection = Tree.Layout.FillDirection
-            Tree.Items.AutomaticSize = Tree.Holder.AutomaticSize
-            Tree.Items.Size = Tree.Holder.Size
-            Tree.Items.Visible = not Side or Tree.Expanded == true
+            Tree:ResetLayout()
         end
         if Entry.Indent then
             Entry.Indent.Visible = Side
@@ -20000,8 +19998,7 @@ function Library:CreateWindow(WindowInfo)
         function Tab:SetSelected(Selected: boolean)
             Tab.Selected = Selected == true
             if Tab.Tree then
-                Tab.Tree.Expanded = Tab.Selected or Tab.ActiveChild ~= nil
-                Tab.Tree.Items.Visible = WindowInfo.TabLayout ~= "Side" or Tab.Tree.Expanded
+                Tab.Tree:SetExpanded(Tab.Selected or Tab.ActiveChild ~= nil)
             end
 
             --// One tween set per switch: the old one is cancelled so a fast click-through
@@ -20147,6 +20144,59 @@ function Library:CreateWindow(WindowInfo)
                     Parent = Items,
                 })
                 Tab.Tree = { Holder = Holder, Layout = List, Items = Items, ItemsLayout = ItemsLayout, Expanded = Tab.Selected }
+                local Tree = Tab.Tree
+
+                function Tree:ResetLayout()
+                    local Previous = self.Tween
+                    self.Tween = nil
+                    StopTween(Previous, true)
+                    Items.ClipsDescendants = false
+                    Items.AutomaticSize = Holder.AutomaticSize
+                    Items.Size = Holder.Size
+                    Items.Visible = WindowInfo.TabLayout ~= "Side" or self.Expanded == true
+                end
+
+                function Tree:SetExpanded(Expanded)
+                    if self.Expanded == Expanded then return end
+                    self.Expanded = Expanded
+                    if WindowInfo.TabLayout ~= "Side" or not (Library.Animations and Library.Animations.TabSwitch) then
+                        self:ResetLayout()
+                        return
+                    end
+
+                    -- A sibling switch deselects and reselects this branch in the same turn.
+                    -- Coalesce both changes before measuring or interrupting a running tween.
+                    if self.Pending then return end
+                    self.Pending = true
+                    task.defer(function()
+                        self.Pending = nil
+                        if Tab.Destroyed or Library.Unloaded or WindowInfo.TabLayout ~= "Side" then return end
+                        local Opening = self.Expanded
+                        if self.Tween and self.Opening == Opening then return end
+                        if not self.Tween and Items.Visible == Opening then return end
+
+                        local Scale = math.max(Library.DPIScale, 0.01)
+                        local Height = if Items.Visible then Items.AbsoluteSize.Y / Scale else 0
+                        local Previous = self.Tween
+                        self.Tween = nil
+                        StopTween(Previous, true)
+                        Items.ClipsDescendants = true
+                        Items.AutomaticSize = Enum.AutomaticSize.None
+                        Items.Size = UDim2.new(1, 0, 0, Height)
+                        Items.Visible = true
+                        local Target = if Opening then ItemsLayout.AbsoluteContentSize.Y / Scale else 0
+                        local Tween = TweenService:Create(Items, Library.TabSelectTweenInfo, {
+                            Size = UDim2.new(1, 0, 0, Target),
+                        })
+                        self.Opening = Opening
+                        self.Tween = Tween
+                        Tween.Completed:Once(function()
+                            if self.Tween == Tween then self:ResetLayout() end
+                        end)
+                        Tween:Play()
+                    end)
+                end
+
                 _TabEntry.Tree = Tab.Tree
                 TabButton.LayoutOrder = -2147483648
                 TabButton.Parent = Holder
@@ -20410,7 +20460,10 @@ function Library:CreateWindow(WindowInfo)
                 TabButton:Destroy()
             end
 
-            if Tab.Tree then Tab.Tree.Holder:Destroy() end
+            if Tab.Tree then
+                Tab.Tree:ResetLayout()
+                Tab.Tree.Holder:Destroy()
+            end
             Library.Tabs[TabKey] = nil
         end
 
