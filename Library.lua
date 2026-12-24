@@ -17884,7 +17884,20 @@ function Library:CreateWindow(WindowInfo)
         Entry.Button.AutomaticSize = if Side then Enum.AutomaticSize.None else Enum.AutomaticSize.X
         Entry.Button.Size = if Side then UDim2.new(1, 0, 0, TabBarHeight) else UDim2.fromOffset(0, TabBarHeight - 4)
         Entry.Padding.PaddingLeft = UDim.new(0, if Side then 10 else 11)
-        Entry.Gradient.Enabled = Side
+        if Entry.Tree then
+            local Tree = Entry.Tree
+            Tree.Layout.FillDirection = if Side then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal
+            Tree.Holder.AutomaticSize = if Side then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
+            Tree.Holder.Size = if Side then UDim2.new(1, 0, 0, 0) else UDim2.fromOffset(0, TabBarHeight)
+        end
+        if Entry.Indent then
+            Entry.Indent.Visible = Side
+            Entry.Label.TextSize = if Side then 12 else 13
+            if Side then
+                Entry.Padding.PaddingLeft = UDim.new(0, 2)
+            end
+        end
+        Entry.Gradient.Enabled = Side and not Entry.Indent
         Entry.Stroke.Enabled = not Side
         Entry.Button.BackgroundColor3 = Library.Registry[Entry.Button].BackgroundColor3()
         if Entry.Refresh then
@@ -18478,6 +18491,7 @@ function Library:CreateWindow(WindowInfo)
     function Window:AddTab(...)
         local Name = nil
         local ParentTab = nil
+        local SidebarParent = nil
         local Icon = nil
         local Description = nil
         local Tooltip = nil
@@ -18495,6 +18509,7 @@ function Library:CreateWindow(WindowInfo)
             Tooltip = Info.Tooltip
             Order = Info.Order
             ParentTab = Info.ParentTab
+            SidebarParent = Info.SidebarParent
             Category = if Info.ParentTab then nil else Info.Category
         else
             Name = select(1, ...)
@@ -18507,8 +18522,9 @@ function Library:CreateWindow(WindowInfo)
             Order = #(if ParentTab then ParentTab.SubTabRow elseif Category then Category.Items else Tabs):GetChildren()
         end
 
-        --// Sub-tabs are keyed under their parent so names can repeat across parents
-        local TabKey = if ParentTab then ParentTab.Name .. "/" .. Name else Name
+        -- Both navigation styles use hierarchical keys, but only strip tabs share a content holder.
+        local Owner = ParentTab or SidebarParent
+        local TabKey = if Owner then Owner.Key .. "/" .. Name else Name
 
         local TabButton: TextButton
         local TabLabel
@@ -18524,7 +18540,24 @@ function Library:CreateWindow(WindowInfo)
         Icon = Library:GetCustomIcon(Icon)
         do
             TabButton, TabLabel, TabIcon, TabStroke, _TabEntry =
-                CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabRow, Category and Category.Items)
+                CreateTabButton(Name, Icon, Order, ParentTab and ParentTab.SubTabRow,
+                    if SidebarParent then SidebarParent.Tree.Holder else Category and Category.Items)
+            if SidebarParent then
+                _TabEntry.Indent = New("Frame", {
+                    BackgroundTransparency = 1,
+                    LayoutOrder = -1,
+                    Size = UDim2.fromOffset(14 + 14 * SidebarParent.Depth, 18),
+                    Parent = TabButton,
+                })
+                _TabEntry.Marker = New("Frame", {
+                    BackgroundColor3 = "AccentColor",
+                    BackgroundTransparency = 1,
+                    Size = UDim2.fromOffset(3, 18),
+                    Parent = _TabEntry.Indent,
+                })
+                New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = _TabEntry.Marker })
+                ApplyTabButtonLayout(_TabEntry)
+            end
 
             --// Tab Container \\--
             TabContainer = New("Frame", {
@@ -18610,6 +18643,10 @@ function Library:CreateWindow(WindowInfo)
             Tabboxes = {},
             DependencyGroupboxes = {},
 
+            Key = TabKey,
+            Depth = if SidebarParent then SidebarParent.Depth + 1 else 0,
+            SidebarParent = SidebarParent,
+            ChildTabs = {},
             ParentTab = ParentTab,
             Category = Category,
             SubTabs = {},
@@ -19727,7 +19764,7 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Hover(Hovering)
-            if Library.ActiveTab == Tab or (Library.ActiveTab and Library.ActiveTab.ParentTab == Tab) then
+            if (Tab.ActiveChild and WindowInfo.TabLayout == "Side") or Library.ActiveTab == Tab or (Library.ActiveTab and Library.ActiveTab.ParentTab == Tab) then
                 return
             end
 
@@ -19763,15 +19800,48 @@ function Library:CreateWindow(WindowInfo)
             end
 
             --// Sub-tabs share one sliding pill instead of each filling their own button
-            Tween(TabButton, { BackgroundTransparency = if Selected and not ParentTab then 0 else 1 })
+            local Indented = SidebarParent and WindowInfo.TabLayout == "Side"
+            if SidebarParent then
+                Tween(_TabEntry.Marker, { BackgroundTransparency = if Selected then 0 else 1 })
+            end
+            Tween(TabButton, { BackgroundTransparency = if Selected and not ParentTab and not Indented then 0 else 1 })
             Tween(TabStroke, { Transparency = if Selected and not ParentTab then 0 else 1 })
-            SetTabWeight(TabLabel, Selected, ParentTab ~= nil)
+            local Highlight = Selected or (WindowInfo.TabLayout == "Side" and Tab.ActiveChild ~= nil)
+            SetTabWeight(TabLabel, Highlight, ParentTab ~= nil)
+            Tween(TabLabel, { TextTransparency = Highlight and 0 or 0.5 })
+            Tween(TabIcon, { ImageTransparency = Highlight and 0 or 0.5 })
+            if TabIcon and not Icon.Custom and (SidebarParent or Tab.Tree) then
+                local Accent = WindowInfo.TabLayout == "Side" and Highlight
+                FillInstance({ ImageColor3 = if Accent then "AccentColor" else "FontColor" }, TabIcon)
+            end
 
-            Tween(TabLabel, { TextTransparency = Selected and 0 or 0.5 })
-            Tween(TabIcon, { ImageTransparency = Selected and 0 or 0.5 })
+            if SidebarParent then
+                if Selected or Tab.ActiveChild then
+                    SidebarParent.ActiveChild = Tab
+                    SidebarParent.LastChild = Tab
+                elseif SidebarParent.ActiveChild == Tab then
+                    SidebarParent.ActiveChild = nil
+                else
+                    return
+                end
+                SidebarParent:SetSelected(false)
+            end
         end
 
         function Tab:Show()
+            if #Tab.ChildTabs > 0 and not next(Tab.Groupboxes) and not next(Tab.Tabboxes) then
+                local Child = Tab.LastChild
+                if Child and Child.Button.Visible then
+                    Child:Show()
+                    return
+                end
+                for _, Page in Tab.ChildTabs do
+                    if Page.Button.Visible then
+                        Page:Show()
+                        return
+                    end
+                end
+            end
             --// A parent opens its last used (or first visible) sub-tab instead of its own page
             if #Tab.SubTabs > 0 then
                 local SubTab = Tab.ActiveSubTab
@@ -19829,8 +19899,47 @@ function Library:CreateWindow(WindowInfo)
             Library.ActiveTab = nil
         end
 
-        --// Adds a tab inside this one; its button sits in the header (side layout) or above the content (top layout)
+        -- Sidebar children are independent pages. Keep their buttons together when the layout changes.
+        function Tab:AddTab(...)
+            assert(not ParentTab and not Tab.SubTabStrip, "Use a normal tab as the sidebar parent")
+            local ChildInfo
+            if typeof((...)) == "table" then
+                ChildInfo = table.clone((...))
+            else
+                local ChildName, ChildIcon, ChildDescription, ChildOrder = ...
+                ChildInfo = { Name = ChildName, Icon = ChildIcon, Description = ChildDescription, Order = ChildOrder }
+            end
+            if not Tab.Tree then
+                local Holder = New("Frame", {
+                    BackgroundTransparency = 1,
+                    LayoutOrder = Order,
+                    Visible = TabButton.Visible,
+                    Parent = TabButton.Parent,
+                })
+                local List = New("UIListLayout", {
+                    Padding = UDim.new(0, math.max(TabButtonsStyle.Gap, 2)),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Parent = Holder,
+                })
+                Tab.Tree = { Holder = Holder, Layout = List }
+                _TabEntry.Tree = Tab.Tree
+                TabButton.LayoutOrder = -2147483648
+                TabButton.Parent = Holder
+                ApplyTabButtonLayout(_TabEntry)
+            end
+            ChildInfo.SidebarParent = Tab
+            ChildInfo.Category = Category
+            ChildInfo.Order = ChildInfo.Order or (#Tab.ChildTabs + 1)
+            local Page = Window:AddTab(ChildInfo)
+            table.insert(Tab.ChildTabs, Page)
+            if Library.ActiveTab == Tab then
+                Tab:Show()
+            end
+            return Page
+        end
+
         function Tab:AddSubTab(...)
+            assert(not Tab.Tree, "Use AddTab for children of a sidebar parent")
             if not Tab.SubTabStrip then
                 Tab.SubTabStrip = New("ScrollingFrame", {
                     AutomaticCanvasSize = Enum.AutomaticSize.X,
@@ -19960,15 +20069,21 @@ function Library:CreateWindow(WindowInfo)
 
         function Tab:SetVisible(Visible: boolean)
             TabButton.Visible = Visible
-
-            if not Visible and Library.ActiveTab == Tab then
-                Tab:Hide()
+            if Tab.Tree then
+                Tab.Tree.Holder.Visible = Visible
+            end
+            if not Visible and (Tab.Selected or Tab.ActiveChild) and Library.ActiveTab then
+                Library.ActiveTab:Hide()
+                if SidebarParent then
+                    SidebarParent:Show()
+                end
             end
         end
 
         function Tab:SetOrder(NewOrder: number)
             Order = NewOrder
-            TabButton.LayoutOrder = Order
+            local Item = if Tab.Tree then Tab.Tree.Holder else TabButton
+            Item.LayoutOrder = Order
         end
 
         function Tab:SetTooltip(Text: string?)
@@ -19985,7 +20100,27 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Destroy()
+            if Tab.Destroyed then return end
             Tab.Destroyed = true
+            local WasActive = Library.ActiveTab == Tab or Tab.ActiveChild ~= nil or Tab.Selected == true
+            if Library.ActiveTab == Tab then
+                Tab:Hide()
+            end
+            for _, Child in table.clone(Tab.ChildTabs) do
+                Child:Destroy()
+            end
+            if SidebarParent then
+                local Index = table.find(SidebarParent.ChildTabs, Tab)
+                if Index then
+                    table.remove(SidebarParent.ChildTabs, Index)
+                end
+                if SidebarParent.LastChild == Tab then
+                    SidebarParent.LastChild = nil
+                end
+                if WasActive and not SidebarParent.Destroyed and not Library.Unloaded then
+                    SidebarParent:Show()
+                end
+            end
 
             for _, SubTab in table.clone(Tab.SubTabs) do
                 SubTab:Destroy()
@@ -20050,6 +20185,7 @@ function Library:CreateWindow(WindowInfo)
                 TabButton:Destroy()
             end
 
+            if Tab.Tree then Tab.Tree.Holder:Destroy() end
             Library.Tabs[TabKey] = nil
         end
 

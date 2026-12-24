@@ -1544,6 +1544,10 @@ export type Tab = {
     SetOrder: (self: Tab, Order: number) -> (),
     SetTooltip: (self: Tab, Text: string?) -> (),
     SetSelected: (self: Tab, Selected: boolean) -> (),
+    SidebarParent: Tab?,
+    ChildTabs: { Tab },
+    ActiveChild: Tab?,
+    AddTab: (self: Tab, Info: TabInfo | string, Icon: string?, Description: string?, Order: number?) -> Tab,
     AddSubTab: (
         self: Tab,
         Info: { Name: string, Icon: string?, Description: string?, Tooltip: string?, Order: number? } | string,

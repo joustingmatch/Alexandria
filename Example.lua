@@ -64,6 +64,19 @@ local Tabs = {
 	Settings = Misc:AddTab("Settings", "settings"),
 }
 
+-- Sidebar pages stay indented under their parent. Select Farm to return to its last page.
+local Farm = Main:AddTab("Farm", "crown")
+local FarmMain = Farm:AddTab("Main", "swords")
+local Priority = Farm:AddTab("Priority", "layers")
+local Craft = Farm:AddTab({ Name = "Craft & Shop", Icon = "wrench", Layout = "Center" })
+FarmMain:AddLeftGroupbox("Harvest"):AddToggle("FarmHarvest", { Text = "Auto harvest", Default = false })
+Priority:AddLeftGroupbox("Crops"):AddDropdown("FarmPriority", {
+	Text = "Harvest first",
+	Values = { "Wheat", "Carrots", "Pumpkins" },
+	Default = "Wheat",
+})
+Craft:AddGroupbox({ Name = "Craft & Shop" }):AddLabel("Crafting recipes and shop items")
+
 -- Sub-tabs sit in a strip above the content while their parent is open
 local Extras = Misc:AddTab("Extras", "layers")
 local ExtrasGeneral = Extras:AddSubTab("General", "sliders-horizontal")
