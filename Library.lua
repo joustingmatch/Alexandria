@@ -18378,8 +18378,6 @@ function Library:CreateWindow(WindowInfo)
         if Entry.Tree then
             local Tree = Entry.Tree
             Tree.Layout.FillDirection = if Side then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal
-            Tree.Holder.AutomaticSize = if Side then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
-            Tree.Holder.Size = if Side then UDim2.new(1, 0, 0, 0) else UDim2.fromOffset(0, TabBarHeight)
             Tree.ItemsLayout.FillDirection = Tree.Layout.FillDirection
             Tree:ResetLayout()
         end
@@ -20415,14 +20413,31 @@ function Library:CreateWindow(WindowInfo)
                 Tab.Tree = { Holder = Holder, Layout = List, Items = Items, ItemsLayout = ItemsLayout, Expanded = Tab.Selected }
                 local Tree = Tab.Tree
 
+                -- Include the gap below the parent in the reveal. Counting visible rows
+                -- also works before Roblox lays out a previously hidden branch.
+                local function BranchHeight(Page)
+                    local Height = TabBarHeight
+                    if Page.Tree and Page.Tree.Expanded then
+                        for _, Child in Page.ChildTabs do
+                            if Child.Button.Visible then
+                                Height += math.max(TabButtonsStyle.Gap, 2) + BranchHeight(Child)
+                            end
+                        end
+                    end
+                    return Height
+                end
+
                 function Tree:ResetLayout()
                     local Previous = self.Tween
                     self.Tween = nil
                     StopTween(Previous, true)
-                    Items.ClipsDescendants = false
+                    local Side = WindowInfo.TabLayout == "Side"
+                    Holder.ClipsDescendants = false
+                    Holder.AutomaticSize = if Side then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
+                    Holder.Size = if Side then UDim2.new(1, 0, 0, 0) else UDim2.fromOffset(0, TabBarHeight)
                     Items.AutomaticSize = Holder.AutomaticSize
                     Items.Size = Holder.Size
-                    Items.Visible = WindowInfo.TabLayout ~= "Side" or self.Expanded == true
+                    Items.Visible = not Side or self.Expanded == true
                 end
 
                 function Tree:SetExpanded(Expanded)
@@ -20444,17 +20459,30 @@ function Library:CreateWindow(WindowInfo)
                         if self.Tween and self.Opening == Opening then return end
                         if not self.Tween and Items.Visible == Opening then return end
 
-                        local Scale = math.max(Library.DPIScale, 0.01)
-                        local Height = if Items.Visible then Items.AbsoluteSize.Y / Scale else 0
+                        local Height = if Items.Visible then math.max(TabBarHeight,
+                            Holder.AbsoluteSize.Y / math.max(Library.DPIScale, 0.01)) else TabBarHeight
                         local Previous = self.Tween
                         self.Tween = nil
                         StopTween(Previous, true)
-                        Items.ClipsDescendants = true
-                        Items.AutomaticSize = Enum.AutomaticSize.None
-                        Items.Size = UDim2.new(1, 0, 0, Height)
+
+                        -- Keep the rows at their natural size and move the rest of the
+                        -- sidebar continuously, including the first and last pixels.
+                        Holder.ClipsDescendants = true
+                        Holder.AutomaticSize = Enum.AutomaticSize.None
+                        Holder.Size = UDim2.new(1, 0, 0, Height)
                         Items.Visible = true
-                        local Target = if Opening then ItemsLayout.AbsoluteContentSize.Y / Scale else 0
-                        local Tween = TweenService:Create(Items, Library.TabSelectTweenInfo, {
+                        local Target = BranchHeight(Tab)
+                        local Distance = math.abs(Target - Height)
+                        if Distance < 0.5 then
+                            self:ResetLayout()
+                            return
+                        end
+                        local Duration = if Opening then 0.32 else 0.26
+                        if Previous then
+                            Duration *= math.clamp(Distance / (TabBarHeight * 2), 0.4, 1)
+                        end
+                        local Info = TweenInfo.new(Duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+                        local Tween = TweenService:Create(Holder, Info, {
                             Size = UDim2.new(1, 0, 0, Target),
                         })
                         self.Opening = Opening
