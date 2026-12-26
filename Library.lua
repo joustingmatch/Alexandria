@@ -11808,6 +11808,7 @@ do
         end
 
         local function MoveRow(FromIndex: number, ToIndex: number, Animate: boolean?, SkipRow: any?)
+            if #Rows ~= #PriorityList.Value then return false end
             if FromIndex == ToIndex or FromIndex < 1 or FromIndex > #Rows or ToIndex < 1 or ToIndex > #Rows then
                 return false
             end
@@ -11905,13 +11906,13 @@ do
             local Values = PriorityList:Get()
             table.insert(Values, Value)
             PriorityList:SetValues(Values, false, true)
-            Reveal(#Rows)
+            if #Rows > 0 then Reveal(#Rows) end
             PriorityList:RunChanged()
             return true
         end
 
         function PriorityList:RemoveItem(Index)
-            if PriorityList.Destroyed or PriorityList.Dragging or not Rows[Index] then return false end
+            if PriorityList.Destroyed or PriorityList.Dragging or PriorityList.Value[Index] == nil then return false end
             local Values = PriorityList:Get()
             table.remove(Values, Index)
             PriorityList:SetValues(Values, false)
@@ -12107,7 +12108,12 @@ do
             for Index, Value in OrderedValues do
                 local DisplayText = tostring(Value)
                 if typeof(PriorityList.FormatListValue) == "function" then
-                    DisplayText = tostring(PriorityList.FormatListValue(Value))
+                    local Ok, Formatted = pcall(PriorityList.FormatListValue, Value)
+                    if Ok then
+                        DisplayText = tostring(Formatted)
+                    else
+                        warn("[Alexandria] PriorityList", Idx, "formatter failed at row", Index, Formatted)
+                    end
                 end
 
                 local Frame = New("Frame", {
@@ -12117,6 +12123,9 @@ do
                     ZIndex = 1,
                     Parent = ItemsFrame,
                 })
+                -- Track the frame before creating children so cleanup includes partial rows.
+                local Row = { Frame = Frame, Value = Value, Index = Index, Hovered = false }
+                table.insert(Rows, Row)
                 local Stroke = New("UIStroke", {
                     ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
                     Color = "OutlineColor",
@@ -12127,6 +12136,7 @@ do
                     CornerRadius = UDim.new(0, math.max(Library.CornerRadius / 2, 3)),
                     Parent = Frame,
                 })
+                Row.Corner = Corner
                 table.insert(Library.Corners, Corner)
 
                 --// Left grip handle: on touch devices only this starts a drag so swipes still scroll
@@ -12183,20 +12193,10 @@ do
                     Parent = Frame,
                 })
 
-                local Row = {
-                    Frame = Frame,
-                    Stroke = Stroke,
-                    Corner = Corner,
-                    GripIcon = GripIcon,
-                    RankLabel = RankLabel,
-                    NameLabel = NameLabel,
-                    UpIcon = nil,
-                    DownIcon = nil,
-                    Value = Value,
-                    Index = Index,
-                    Hovered = false,
-                    SlideTween = nil,
-                }
+                Row.Stroke = Stroke
+                Row.GripIcon = GripIcon
+                Row.RankLabel = RankLabel
+                Row.NameLabel = NameLabel
 
                 if QuickMenu then
                     Row.More = New("TextButton", {
@@ -12296,38 +12296,21 @@ do
                         OpenRowMenu(Row)
                     end
                 end))
-
-                table.insert(Rows, Row)
             end
 
+            EmptyLabel.Text = PriorityList.Placeholder
             EmptyLabel.Visible = #Rows == 0
-            SyncValueFromRows()
             LayoutRows(false)
             UpdateBoxHeight()
             RefreshPicker()
             PriorityList:Display()
         end
 
-        function PriorityList:SetValue(Order: { any }, SkipCallback: boolean?)
-            if typeof(Order) ~= "table" then
+        local function RenderOrder(Merged, ReuseRows)
+            if not ReuseRows or #Rows ~= #Merged or #Rows == 0 then
+                BuildRows(Merged)
                 return
             end
-
-            if Editable then
-                -- Saved orders include membership. Removed items must stay out on reload.
-                local Selected, Seen = {}, {}
-                for _, Value in Order do
-                    if Known[Value] and not Seen[Value] then
-                        table.insert(Selected, Value)
-                        Seen[Value] = true
-                    end
-                end
-                PriorityList:SetValues(Selected, false, SkipCallback)
-                return
-            end
-
-            local Previous = CloneList(PriorityList.Value)
-            local Merged = MergeOrder(Order, PriorityList.Values)
 
             --// Reorder existing Row objects in-place so we don't rebuild UI unnecessarily
             local Pool = {}
@@ -12348,22 +12331,63 @@ do
                 end
             end
 
-            if #NewRows == #Rows then
+            if #NewRows == #Merged then
                 Rows = NewRows
-                SyncValueFromRows()
                 LayoutRows(true)
             else
                 BuildRows(Merged)
             end
+        end
 
-            if not SkipCallback and not ListsEqual(Previous, PriorityList.Value) then
+        local function ShowRenderError()
+            ClearRows()
+            EmptyLabel.Text = "Could not display list"
+            EmptyLabel.Visible = true
+            UpdateBoxHeight()
+        end
+
+        local function ApplyOrder(Ordered, ReuseRows, SkipCallback)
+            -- Commit the order independently of row creation and layout.
+            local Previous = PriorityList.Value
+            PriorityList.Value = Ordered
+            PriorityList.Values = CloneList(Ordered)
+
+            local Ok, Err = pcall(RenderOrder, Ordered, ReuseRows)
+            if not Ok then
+                warn("[Alexandria] PriorityList", Idx, "render failed:", Err)
+                local Cleaned, CleanupError = pcall(ShowRenderError)
+                if not Cleaned then
+                    warn("[Alexandria] PriorityList", Idx, "cleanup failed:", CleanupError)
+                end
+            end
+            if not SkipCallback and not ListsEqual(Previous, Ordered) then
                 PriorityList:RunChanged()
             end
+        end
+
+        function PriorityList:SetValue(Order: { any }, SkipCallback: boolean?)
+            if typeof(Order) ~= "table" then
+                return
+            end
+
+            if Editable then
+                -- Saved orders include membership. Removed items must stay out on reload.
+                local Selected, Seen = {}, {}
+                for _, Value in Order do
+                    if Known[Value] and not Seen[Value] then
+                        table.insert(Selected, Value)
+                        Seen[Value] = true
+                    end
+                end
+                PriorityList:SetValues(Selected, false, SkipCallback)
+                return
+            end
+
+            ApplyOrder(MergeOrder(Order, PriorityList.Values), true, SkipCallback)
         end
         PriorityList.Set = PriorityList.SetValue
 
         function PriorityList:SetValues(Values: { any }, KeepOrder: boolean?, SkipCallback: boolean?)
-            local Previous = CloneList(PriorityList.Value)
             local Incoming = if typeof(Values) == "table" then CloneList(Values) else {}
 
             if Editable then
@@ -12389,11 +12413,7 @@ do
                 Ordered = MergeOrder(Preferred, Incoming)
             end
 
-            BuildRows(Ordered)
-
-            if not SkipCallback and not ListsEqual(Previous, PriorityList.Value) then
-                PriorityList:RunChanged()
-            end
+            ApplyOrder(Ordered, false, SkipCallback)
         end
         PriorityList.Refresh = PriorityList.SetValues
 
