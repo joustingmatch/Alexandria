@@ -21716,6 +21716,55 @@ function Library:CreateWindow(WindowInfo)
             Copy(game.JobId, "Job ID")
         end)
 
+        do
+            local Export = New("TextButton", {
+                BackgroundColor3 = "MainColor",
+                FontFace = "FontMedium",
+                LayoutOrder = 3,
+                Size = UDim2.new(1, -2, 0, 36),
+                Text = "Export Console",
+                TextColor3 = "FontColor",
+                TextSize = 13,
+                Parent = TabContainer,
+            })
+            Corner(Export)
+            New("UIStroke", {
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                Color = "OutlineColor",
+                Parent = Export,
+            })
+            Export.MouseButton1Click:Connect(function()
+                local Title = "Export Console"
+                if not setclipboard then
+                    Notify(Title, "Clipboard access is unavailable.")
+                    return
+                end
+
+                local Success, History = pcall(function()
+                    return game:GetService("LogService"):GetLogHistory()
+                end)
+                if not Success or type(History) ~= "table" then
+                    Notify(Title, "Could not read the console history.")
+                    return
+                end
+                if #History == 0 then
+                    Notify(Title, "The console is empty.")
+                    return
+                end
+
+                local Lines = table.create(#History)
+                for Index, Entry in ipairs(History) do
+                    Lines[Index] = Entry.message
+                end
+                local Copied, Result = pcall(setclipboard, table.concat(Lines, "\n"))
+                if Copied and Result ~= false then
+                    Notify(Title, string.format("Copied %d console messages to your clipboard.", #History))
+                else
+                    Notify(Title, "Could not copy the console history.")
+                end
+            end)
+        end
+
         local GameFooter = New("TextLabel", {
             AnchorPoint = Vector2.new(0, 1),
             BackgroundTransparency = 1,
