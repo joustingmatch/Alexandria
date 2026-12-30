@@ -813,7 +813,10 @@ SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
 ThemeManager:SetFolder("Alexandria")
 SaveManager:SetFolder("Alexandria/example-game")
 
+-- Optional per-mode configs: replace the next call with the two commented lines below.
 SaveManager:BuildConfigSection(Tabs.Settings) -- right side
+-- local SeparateConfigs = loadstring(game:HttpGet(repo .. "addons/SeparateConfigs.lua"))()
+-- SeparateConfigs:BuildConfigSection(SaveManager, Tabs.Settings, game.PlaceId == 123456789 and "Lobby" or "Game")
 ThemeManager:ApplyToTab(Tabs.Settings) -- left side, under Menu
 
 SaveManager:LoadAutoloadConfig()
