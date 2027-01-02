@@ -5120,6 +5120,22 @@ function Library:CreateStatusWindow(Info)
                 FillInstance({ TextColor3 = State.Color or "MutedFontColor" }, Detail)
                 if Patch.Image then Library:ApplyIcon(Portrait, Library:GetCustomIcon(Patch.Image)) end
             end
+        elseif Kind == "SideBySide" then
+            local Left = Label(Line, "", 0, 0, 12, true)
+            local Right = Label(Line, "", 0, 0, 12, true, true)
+            Left.Size = UDim2.new(0.5, -4, 0, 18)
+            Right.Position = UDim2.new(0.5, 4, 0, 0)
+            Right.Size = Left.Size
+            Render = function(Patch, Instant)
+                Left.Text = tostring(State.Left or "")
+                Right.Text = tostring(State.Right or "")
+                if Instant or Patch.LeftColor or Patch.Color then
+                    FillInstance({ TextColor3 = State.LeftColor or State.Color or "FontColor" }, Left)
+                end
+                if Instant or Patch.RightColor or Patch.Color then
+                    FillInstance({ TextColor3 = State.RightColor or State.Color or "FontColor" }, Right)
+                end
+            end
         elseif Kind == "Icons" then
             local Slots = {}
             Render = function()

@@ -1218,6 +1218,10 @@ export type Option =
 
 --// Container Types
 export type StatusFields = {
+    Left: (string | number)?,
+    Right: (string | number)?,
+    LeftColor: Color3?,
+    RightColor: Color3?,
     Label: string?,
     Value: (string | number)?,
     Max: number?,
@@ -1228,7 +1232,7 @@ export type StatusFields = {
 
 export type StatusRow = StatusFields & {
     Id: string?,
-    Type: ("Stat" | "Bar" | "Profile" | "Icons")?,
+    Type: ("Stat" | "Bar" | "Profile" | "Icons" | "SideBySide")?,
 }
 
 export type StatusWindowInfo = {

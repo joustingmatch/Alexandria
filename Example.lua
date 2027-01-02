@@ -541,8 +541,8 @@ do
 				{ Id = "Tools", Type = "Icons", Icons = {} },
 			} },
 			{ Title = "This session", Icon = "clock", Rows = {
-				{ Id = "Time", Label = "Time" },
-				{ Id = "Players", Label = "Players" },
+				-- Update either side independently with Status:Update({ Session = { Left = "Paused" } }).
+				{ Id = "Session", Type = "SideBySide", RightColor = Color3.fromRGB(98, 214, 132) },
 				{ Id = "Equipped", Label = "Equipped" },
 			} },
 		},
@@ -570,8 +570,10 @@ do
 				Status:Update({
 					Health = { Value = if Humanoid then math.round(Humanoid.Health) else 0, Max = if Humanoid then math.round(Humanoid.MaxHealth) else 0 },
 					Tools = { Icons = if Tool and Tool.TextureId ~= "" then { Tool.TextureId } else {} },
-					Time = string.format("%02d:%02d:%02d", Seconds // 3600, Seconds // 60 % 60, Seconds % 60),
-					Players = string.format("%d / %d", #Players:GetPlayers(), Players.MaxPlayers),
+					Session = {
+						Left = string.format("Time %02d:%02d:%02d", Seconds // 3600, Seconds // 60 % 60, Seconds % 60),
+						Right = string.format("Players %d / %d", #Players:GetPlayers(), Players.MaxPlayers),
+					},
 					Equipped = if Tool then Tool.Name else "None",
 				})
 				if Profile then Status:Update(Profile.Read()) end
